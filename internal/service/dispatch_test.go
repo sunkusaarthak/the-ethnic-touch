@@ -26,7 +26,7 @@ func (m *mockOrderRepoForDispatch) GetOrder(orderID string) (*models.Order, erro
 func (m *mockOrderRepoForDispatch) GetOrderByRazorpayID(string) (*models.Order, error) {
 	return nil, nil
 }
-func (m *mockOrderRepoForDispatch) GetAllOrders(string) ([]models.Order, error)   { return nil, nil }
+func (m *mockOrderRepoForDispatch) GetAllOrders(models.OrderListScope) ([]models.Order, error)   { return nil, nil }
 func (m *mockOrderRepoForDispatch) GetAdminOrders(string) ([]models.Order, error) { return nil, nil }
 func (m *mockOrderRepoForDispatch) GetPendingDeliveryOrders() ([]models.Order, error) {
 	return nil, nil

@@ -25,6 +25,15 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	}
 }
 
+func TestProductionDatabaseDefaultsToVerifiedTLS(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DB_SSLMODE", "")
+	cfg := LoadConfig()
+	if !cfg.Production || cfg.DBSSLMode != "verify-full" {
+		t.Fatalf("expected production certificate verification, got %q", cfg.DBSSLMode)
+	}
+}
+
 func TestLoadConfig_CustomEnvironment(t *testing.T) {
 	os.Setenv("DB_HOST", "custom-db.render.com")
 	os.Setenv("DB_PORT", "5433")

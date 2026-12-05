@@ -9,6 +9,7 @@ import (
 )
 
 type Config struct {
+	Production        bool
 	DBHost            string
 	DBPort            string
 	DBUser            string
@@ -61,11 +62,13 @@ func LoadConfig() *Config {
 	if dbname == "" {
 		dbname = "ethnictouch"
 	}
+	isProduction := os.Getenv("APP_ENV") == "production" || os.Getenv("ENV") == "production" || os.Getenv("NODE_ENV") == "production" || os.Getenv("RENDER") == "true"
 	if sslmode == "" {
 		sslmode = "disable"
+		if isProduction {
+			sslmode = "verify-full"
+		}
 	}
-
-	isProduction := os.Getenv("APP_ENV") == "production" || os.Getenv("ENV") == "production" || os.Getenv("NODE_ENV") == "production" || os.Getenv("RENDER") == "true"
 	superAdminEmail := os.Getenv("SUPER_ADMIN_EMAIL")
 	if superAdminEmail == "" {
 		if isProduction {
@@ -121,26 +124,27 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
-		DBHost:            host,
-		DBPort:            port,
-		DBUser:            user,
-		DBPassword:        password,
-		DBName:            dbname,
-		DBSSLMode:         sslmode,
-		SuperAdminEmail:   superAdminEmail,
-		PaymentProvider:   paymentProvider,
-		RazorpayKeyID:     os.Getenv("RAZORPAY_KEY_ID"),
-		RazorpayKeySecret: os.Getenv("RAZORPAY_KEY_SECRET"),
+		Production:             isProduction,
+		DBHost:                 host,
+		DBPort:                 port,
+		DBUser:                 user,
+		DBPassword:             password,
+		DBName:                 dbname,
+		DBSSLMode:              sslmode,
+		SuperAdminEmail:        superAdminEmail,
+		PaymentProvider:        paymentProvider,
+		RazorpayKeyID:          os.Getenv("RAZORPAY_KEY_ID"),
+		RazorpayKeySecret:      os.Getenv("RAZORPAY_KEY_SECRET"),
 		ShippingProvider:       shippingProvider,
 		DelhiveryWebhookSecret: os.Getenv("DELHIVERY_WEBHOOK_SECRET"),
 		DelhiveryAPIKey:        os.Getenv("DELHIVERY_API_KEY"),
 		ResendAPIKey:           resendAPIKey,
 		GmailUser:              gmailUser,
-		GmailAppPassword:  gmailAppPassword,
-		EmailFromName:     emailFromName,
-		EmailFromAddress:  emailFromAddress,
-		EmailReplyTo:      emailReplyTo,
-		SMTPHost:          smtpHost,
-		SMTPPort:          smtpPort,
+		GmailAppPassword:       gmailAppPassword,
+		EmailFromName:          emailFromName,
+		EmailFromAddress:       emailFromAddress,
+		EmailReplyTo:           emailReplyTo,
+		SMTPHost:               smtpHost,
+		SMTPPort:               smtpPort,
 	}
 }

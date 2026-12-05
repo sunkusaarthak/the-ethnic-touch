@@ -1,7 +1,12 @@
 package repository
 
 import (
+	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,7 +33,7 @@ type postgresProfileRepo struct {
 	db *sql.DB
 }
 
-func NewProfileRepository(db *sql.DB) ProfileRepository {
+func NewProfileRepository(db *sql.DB) *postgresProfileRepo {
 	return &postgresProfileRepo{db: db}
 }
 
@@ -140,7 +145,7 @@ func (r *postgresProfileRepo) GetProfilesPaginated(limit, offset int, search str
 func (r *postgresProfileRepo) UpsertProfile(p *models.Profile) error {
 	// Identity Validation
 	var existingEmailUserID, existingPhoneUserID sql.NullString
-	
+
 	rows, err := r.db.Query(`
 		SELECT user_id, email, phone FROM profiles 
 		WHERE (email = $1 AND email != '') OR (phone = $2 AND phone != '')`, p.Email, p.Phone)
@@ -179,9 +184,9 @@ func (r *postgresProfileRepo) UpsertProfile(p *models.Profile) error {
 		return models.ErrMobileAlreadyRegistered
 	}
 
-	_, err = r.db.Exec(`
+	return r.db.QueryRow(`
 		INSERT INTO profiles (user_id, email, full_name, phone, address, city, state, zip_code, preferred_size, style_notes, spin_count, available_spins, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 1, $11, $12)
 		ON CONFLICT (user_id) DO UPDATE SET
 			email = EXCLUDED.email,
 			full_name = EXCLUDED.full_name,
@@ -192,11 +197,11 @@ func (r *postgresProfileRepo) UpsertProfile(p *models.Profile) error {
 			zip_code = EXCLUDED.zip_code,
 			preferred_size = EXCLUDED.preferred_size,
 			style_notes = EXCLUDED.style_notes,
-			available_spins = EXCLUDED.available_spins,
-			updated_at = EXCLUDED.updated_at`,
+			updated_at = EXCLUDED.updated_at
+		RETURNING spin_count, available_spins, created_at, updated_at, (xmax = 0)`,
 		p.UserID, p.Email, p.FullName, p.Phone, p.Address, p.City, p.State, p.ZIPCode,
-		p.PreferredSize, p.StyleNotes, p.SpinCount, p.AvailableSpins, p.CreatedAt, p.UpdatedAt)
-	return err
+		p.PreferredSize, p.StyleNotes, p.CreatedAt, p.UpdatedAt).
+		Scan(&p.SpinCount, &p.AvailableSpins, &p.CreatedAt, &p.UpdatedAt, &p.CreatedOnSave)
 }
 
 func (r *postgresProfileRepo) GetAddresses(userID string) ([]models.Address, error) {
@@ -295,4 +300,74 @@ func (r *postgresProfileRepo) DeleteProfile(userID string) error {
 	// Assuming cascade on DB side, or we can just delete from profiles directly
 	_, err := r.db.Exec(`DELETE FROM profiles WHERE user_id = $1`, userID)
 	return err
+}
+
+var ErrNoSpinTickets = errors.New("no spins available")
+
+func (r *postgresProfileRepo) Spin(ctx context.Context, userID string, choose func(int, *models.SpinWheelStats) *models.Coupon) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var spinCount int
+	err = tx.QueryRowContext(ctx, `UPDATE profiles
+  SET available_spins = available_spins - 1, spin_count = spin_count + 1
+  WHERE user_id = $1 AND available_spins > 0 RETURNING spin_count - 1`, userID).Scan(&spinCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoSpinTickets
+	}
+	if err != nil {
+		return err
+	}
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM system_config WHERE key = 'spin_wheel_stats' FOR UPDATE`).Scan(&raw); err != nil {
+		return err
+	}
+	var stats models.SpinWheelStats
+	if err := json.Unmarshal([]byte(raw), &stats); err != nil {
+		return err
+	}
+	previous := stats
+	if coupon := choose(spinCount, &stats); coupon != nil {
+		prefix := coupon.Code
+		inserted := false
+		for range 3 {
+			var suffix [16]byte
+			if _, err := rand.Read(suffix[:]); err != nil {
+				return err
+			}
+			coupon.ID = "cpn_spin_" + hex.EncodeToString(suffix[:])
+			coupon.Code = prefix + "-" + strings.ToUpper(hex.EncodeToString(suffix[:]))
+			result, err := tx.ExecContext(ctx, `INSERT INTO coupons
+    (id, code, type, value, min_order, usage_limit, expiry_date, is_active, user_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+				coupon.ID, coupon.Code, coupon.Type, coupon.Value, coupon.MinOrder, coupon.UsageLimit,
+				coupon.ExpiryDate, coupon.IsActive, userID)
+			if err != nil {
+				return err
+			}
+			rows, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if rows == 1 {
+				inserted = true
+				break
+			}
+		}
+		if !inserted {
+			return errors.New("could not allocate unique spin coupon")
+		}
+	}
+	if previous != stats {
+		updated, err := json.Marshal(stats)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE system_config SET value = $1 WHERE key = 'spin_wheel_stats'`, string(updated)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

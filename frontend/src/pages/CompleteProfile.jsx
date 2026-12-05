@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { auth, API_BASE_URL } from '../data/config';
-import { RecaptchaVerifier, linkWithPhoneNumber, GoogleAuthProvider, linkWithPopup } from 'firebase/auth';
+import { RecaptchaVerifier, linkWithPhoneNumber, GoogleAuthProvider, linkWithPopup } from '@firebase/auth';
 import { formatError } from '../utils/errors';
 
 const CompleteProfile = ({ authUser }) => {

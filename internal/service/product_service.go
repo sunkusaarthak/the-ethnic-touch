@@ -5,6 +5,7 @@ import (
 	"ethnictouch/internal/models"
 	"ethnictouch/internal/repository"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -35,6 +36,9 @@ func (s *productService) GetProductByID(id string) (*models.Product, error) {
 }
 
 func (s *productService) CreateProduct(p *models.Product) error {
+	if err := validateProductFit(p); err != nil {
+		return err
+	}
 	// Business logic
 	uniqueSuffix := fmt.Sprint(time.Now().UnixNano() % 100000)
 	prefix := "p_prod"
@@ -42,7 +46,7 @@ func (s *productService) CreateProduct(p *models.Product) error {
 		prefix = "p_" + p.Name[:2]
 	}
 	p.ID = prefix + "_" + uniqueSuffix
-	
+
 	now := time.Now().UTC().Format(time.RFC3339)
 	p.CreatedAt = now
 
@@ -50,6 +54,9 @@ func (s *productService) CreateProduct(p *models.Product) error {
 }
 
 func (s *productService) UpdateProduct(p *models.Product) error {
+	if err := validateProductFit(p); err != nil {
+		return err
+	}
 	if p.ID == "" {
 		return errors.New("product ID is required for update")
 	}
@@ -73,4 +80,22 @@ func (s *productService) CreateReview(rev *models.ProductReview) error {
 	}
 	rev.CreatedAt = time.Now().Format(time.RFC3339)
 	return s.repo.CreateReview(rev)
+}
+
+func validateProductFit(product *models.Product) error {
+	fit := product.Fit
+	if fit == nil {
+		return nil
+	}
+	if len(fit.Notes) > 800 || len(fit.Opacity) > 100 || (fit.ModelHeightCM != 0 && (fit.ModelHeightCM < 100 || fit.ModelHeightCM > 230)) ||
+		(fit.ModelSize != "" && !slices.Contains(product.Sizes, fit.ModelSize)) {
+		return fmt.Errorf("invalid fit notes or model details")
+	}
+	for size, measurements := range fit.Measurements {
+		if !slices.Contains(product.Sizes, size) || measurements.BustCM < 0 || measurements.BustCM > 300 ||
+			measurements.HipCM < 0 || measurements.HipCM > 300 || measurements.LengthCM < 0 || measurements.LengthCM > 250 {
+			return fmt.Errorf("invalid garment measurements for size %s", size)
+		}
+	}
+	return nil
 }

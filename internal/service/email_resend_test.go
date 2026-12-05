@@ -32,7 +32,7 @@ func TestEmailService_ResendOrderConfirmation(t *testing.T) {
 				ResendAPIKey:     " test-key ",
 				EmailFromAddress: "orders@mail.example.com",
 				EmailReplyTo:     "help@example.com",
-			}).(*emailService)
+			})
 			if !mailService.IsConfigured() {
 				t.Fatal("Resend credentials alone should enable order email")
 			}

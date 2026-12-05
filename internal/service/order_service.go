@@ -16,7 +16,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"ethnictouch/internal/models"
@@ -30,8 +32,8 @@ type OrderService interface {
 	RecordRazorpayCapture(payment RazorpayPayment) error
 	GetOrder(orderID string) (*models.Order, error)
 	LoadOrderDetails(order *models.Order) error
-	GetAllOrders(email string) ([]models.Order, error)
-	GetOrdersPaginated(email string, limit, offset int, search, status, orderType string) ([]models.Order, int, error)
+	GetAllOrders(scope models.OrderListScope) ([]models.Order, error)
+	GetOrdersPaginated(scope models.OrderListScope, limit, offset int, search, status, orderType string) ([]models.Order, int, error)
 	ConfirmPickup(orderID string) error
 	UpdateOrderStatus(orderID, status, paymentID, tracking, shippedAt, unlockedGift string) error
 	ApplyCarrierTrackingUpdate(orderID, carrierStatus, trackingNumber, eventTime string) error
@@ -44,19 +46,46 @@ type OrderService interface {
 	MarkAllPreorderPickupReady() (int, error)
 	GetPreorderPickupOrders(filter string) ([]models.Order, error)
 	GetPreorderPickupAudit(orderID string) ([]models.PreorderPickupAuditEntry, error)
-	SendPickupReadyNotification(order *models.Order, pickupCfg *models.PreorderPickupConfig) error
 	DispatchPendingOrders(orderID string) (dispatchedCount int, failedCount int, err error)
 	ResolveDeliveryDispatch(orderID, tracking string) error
+	UpdateOrderShippingAddress(orderID string, req *models.OrderAddressUpdateRequest) (*models.Order, error)
+}
+
+// AddressReminderEmailer sends automated reminders for paid orders awaiting a street address.
+type AddressReminderEmailer interface {
+	SendAddressReminder(order *models.Order, reminderNum int) error
+}
+
+type orderProductLookup interface {
+	GetProducts(filters map[string]string) ([]models.Product, map[string]interface{}, error)
 }
 
 type orderService struct {
-	loadSale           func() (models.Sale, error)
-	orderRepo          repository.OrderRepository
-	couponSvc          CouponService
-	productRepo        repository.ProductRepository
-	configSvc          ConfigService
-	delhiverySvc       DelhiveryService
-	onPaymentConfirmed func(*models.Order)
+	claimCheckoutAttempt  func(string, string) (func(), error)
+	checkoutAttempt       func(string, string, string) (*models.Order, error)
+	loadSale              func() (models.Sale, error)
+	orderRepo             repository.OrderRepository
+	addressStore          repository.OrderAddressStore
+	couponSvc             CouponService
+	productRepo           orderProductLookup
+	configSvc             ConfigService
+	delhiverySvc          DelhiveryService
+	onPaymentConfirmed    func(*models.Order)
+	shippingEstimatesMu   sync.Mutex
+	shippingEstimates     map[shippingEstimateKey]shippingEstimate
+	shippingEstimateSlots chan struct{}
+	createPaymentOrder    func(float64, string) (string, error)
+}
+
+type shippingEstimateKey struct {
+	pin    string
+	weight int
+}
+
+type shippingEstimate struct {
+	serviceable bool
+	charge      float64
+	expiresAt   time.Time
 }
 
 func (s *orderService) SetSaleLoader(load func() (models.Sale, error)) { s.loadSale = load }
@@ -67,14 +96,31 @@ func (e *PriceChangedError) Error() string {
 	return "Order total has changed. Review it before paying."
 }
 
-func NewOrderService(orderRepo repository.OrderRepository, couponSvc CouponService, productRepo repository.ProductRepository, configSvc ConfigService, delhiverySvc DelhiveryService) *orderService {
-	return &orderService{
-		orderRepo:    orderRepo,
-		couponSvc:    couponSvc,
-		productRepo:  productRepo,
-		configSvc:    configSvc,
-		delhiverySvc: delhiverySvc,
+func NewOrderService(orderRepo repository.OrderRepository, couponSvc CouponService, productRepo orderProductLookup, configSvc ConfigService, delhiverySvc DelhiveryService) *orderService {
+	svc := &orderService{
+		orderRepo:             orderRepo,
+		couponSvc:             couponSvc,
+		productRepo:           productRepo,
+		configSvc:             configSvc,
+		delhiverySvc:          delhiverySvc,
+		shippingEstimates:     make(map[shippingEstimateKey]shippingEstimate),
+		shippingEstimateSlots: make(chan struct{}, 8),
+		createPaymentOrder: func(amount float64, orderID string) (string, error) {
+			keyID, secret := os.Getenv("RAZORPAY_KEY_ID"), os.Getenv("RAZORPAY_KEY_SECRET")
+			if keyID == "" || secret == "" {
+				return "", errors.New("payment provider is unconfigured")
+			}
+			return createRazorpayOrder(amount, orderID, keyID, secret)
+		},
 	}
+	if store, ok := orderRepo.(repository.OrderAddressStore); ok {
+		svc.addressStore = store
+	}
+	return svc
+}
+
+func (s *orderService) SetAddressStore(store repository.OrderAddressStore) {
+	s.addressStore = store
 }
 
 func (s *orderService) SetPaymentConfirmedHandler(handler func(*models.Order)) {
@@ -136,15 +182,54 @@ func (s *orderService) QuoteDelivery(checkoutType, city, pin string, quantity in
 	if cfg == nil {
 		return 0, errors.New("checkout configuration is unavailable")
 	}
-	return s.quoteDelivery(*cfg, checkoutType, city, pin, quantity, netPaise)
+	return s.quoteDelivery(*cfg, checkoutType, city, pin, quantity, netPaise, true)
 }
 
-func (s *orderService) quoteDelivery(cfg models.CheckoutConfig, checkoutType, city, pin string, quantity int, netPaise int64) (int64, error) {
+func (s *orderService) estimateCarrier(pin string, weight int) (bool, float64, error) {
+	key := shippingEstimateKey{pin: pin, weight: weight}
+	s.shippingEstimatesMu.Lock()
+	cached, exists := s.shippingEstimates[key]
+	s.shippingEstimatesMu.Unlock()
+	if exists && time.Now().Before(cached.expiresAt) {
+		return cached.serviceable, cached.charge, nil
+	}
+	select {
+	case s.shippingEstimateSlots <- struct{}{}:
+		defer func() { <-s.shippingEstimateSlots }()
+	default:
+		return false, 0, errors.New("shipping estimates are busy")
+	}
+	serviceable, charge, err := s.delhiverySvc.CheckServiceability(pin, weight)
+	if err != nil {
+		return false, 0, err
+	}
+
+	now := time.Now()
+	s.shippingEstimatesMu.Lock()
+	defer s.shippingEstimatesMu.Unlock()
+	if len(s.shippingEstimates) >= 512 {
+		var oldest shippingEstimateKey
+		var expiry time.Time
+		for entry, estimate := range s.shippingEstimates {
+			if expiry.IsZero() || estimate.expiresAt.Before(expiry) {
+				oldest, expiry = entry, estimate.expiresAt
+			}
+		}
+		delete(s.shippingEstimates, oldest)
+	}
+	s.shippingEstimates[key] = shippingEstimate{serviceable: serviceable, charge: charge, expiresAt: now.Add(time.Minute)}
+	return serviceable, charge, nil
+}
+
+func (s *orderService) quoteDelivery(cfg models.CheckoutConfig, checkoutType, city, pin string, quantity int, netPaise int64, estimate bool) (int64, error) {
 	if (checkoutType != "delivery" && checkoutType != "hyderabad_instant") || len(pin) != 6 || strings.Trim(pin, "0123456789") != "" || quantity < 1 || quantity > math.MaxInt/500 || netPaise < 0 {
 		return 0, ErrInvalidDeliveryQuote
 	}
 	if checkoutType == "hyderabad_instant" {
 		city = strings.ToLower(strings.TrimSpace(city))
+		if city == "" && strings.HasPrefix(pin, "500") {
+			city = "hyderabad"
+		}
 		if !cfg.HyderabadInstantEnabled || (city != "hyderabad" && city != "secunderabad") || !strings.HasPrefix(pin, "500") {
 			return 0, ErrDeliveryNotServiceable
 		}
@@ -154,7 +239,11 @@ func (s *orderService) quoteDelivery(cfg models.CheckoutConfig, checkoutType, ci
 	if s.delhiverySvc == nil {
 		return 0, ErrCarrierNotConfigured
 	}
-	serviceable, charge, err := s.delhiverySvc.CheckServiceability(pin, quantity*500)
+	lookup := s.delhiverySvc.CheckServiceability
+	if estimate {
+		lookup = s.estimateCarrier
+	}
+	serviceable, charge, err := lookup(pin, quantity*500)
 	if err != nil {
 		return 0, fmt.Errorf("check carrier serviceability: %w", err)
 	}
@@ -171,7 +260,72 @@ func (s *orderService) quoteDelivery(cfg models.CheckoutConfig, checkoutType, ci
 	return int64(math.Round(math.Max(59, charge) * 100)), nil
 }
 
+func (s *orderService) SetCheckoutAttemptLookup(lookup func(string, string, string) (*models.Order, error)) {
+	s.checkoutAttempt = lookup
+}
+
+func (s *orderService) SetCheckoutAttemptClaim(claim func(string, string) (func(), error)) {
+	s.claimCheckoutAttempt = claim
+}
+
 func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Order, string, string, error) {
+	if req.AttemptID == "" || s.checkoutAttempt == nil {
+		return s.createOrder(req, "", "")
+	}
+	rawKey, err := hex.DecodeString(strings.ReplaceAll(req.AttemptID, "-", ""))
+	if err != nil || len(rawKey) != 16 || len(req.AttemptID) > 36 || req.UserID == "" {
+		return nil, "", "", errors.New("invalid checkout attempt ID")
+	}
+	idHash := sha256.Sum256(append([]byte(req.UserID+"\x00"), rawKey...))
+	orderID := "ORD_" + hex.EncodeToString(idHash[:16])
+	request := *req
+	request.AttemptID = ""
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, "", "", err
+	}
+	hash := sha256.Sum256(payload)
+	fingerprint := hex.EncodeToString(hash[:])
+	existing := func() (*models.Order, string, string, error) {
+		order, err := s.checkoutAttempt(orderID, req.UserID, fingerprint)
+		if err != nil || order == nil {
+			return nil, "", "", err
+		}
+		target := "razorpay"
+		if order.PaymentMethod == "offline_qr" {
+			target = "/checkout-success"
+		}
+		if order.Status != "pending" && order.Status != "pending_payment" {
+			target = "/checkout-success"
+		}
+		return order, order.RazorpayOrderID, target, nil
+	}
+	if order, providerID, target, err := existing(); order != nil || err != nil {
+		return order, providerID, target, err
+	}
+	if s.claimCheckoutAttempt != nil {
+		release, claimErr := s.claimCheckoutAttempt(orderID, rand.Text())
+		if claimErr != nil {
+			if order, providerID, target, lookupErr := existing(); order != nil || lookupErr != nil {
+				return order, providerID, target, lookupErr
+			}
+			return nil, "", "", claimErr
+		}
+		defer release()
+		if order, providerID, target, err := existing(); order != nil || err != nil {
+			return order, providerID, target, err
+		}
+	}
+	order, providerID, target, err := s.createOrder(req, orderID, fingerprint)
+	if err != nil {
+		if existingOrder, existingProviderID, existingTarget, lookupErr := existing(); existingOrder != nil || lookupErr != nil {
+			return existingOrder, existingProviderID, existingTarget, lookupErr
+		}
+	}
+	return order, providerID, target, err
+}
+
+func (s *orderService) createOrder(req *models.OrderCreateRequest, orderID, fingerprint string) (*models.Order, string, string, error) {
 	if len(req.Items) == 0 {
 		return nil, "", "", errors.New("no items in order")
 	}
@@ -272,6 +426,10 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 			if strings.TrimSpace(item.Size) == "" {
 				return nil, "", "", fmt.Errorf("size is required for sized product %s (%s)", p.Name, p.ID)
 			}
+			_, stockedSize := p.SizesStock[item.Size]
+			if !slices.Contains(p.Sizes, item.Size) && !stockedSize {
+				return nil, "", "", fmt.Errorf("size is not offered for product %s", p.ID)
+			}
 		}
 
 		subtotal += p.Price * float64(item.Quantity)
@@ -336,20 +494,19 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 	var shippingCost float64
 	isDelivery := req.CheckoutType == "delivery" || req.CheckoutType == "hyderabad_instant"
 	if isDelivery {
-		if strings.TrimSpace(req.ShippingName) == "" {
-			return nil, "", "", errors.New("shipping recipient name is required")
+		req.ShippingName = strings.TrimSpace(req.ShippingName)
+		req.ShippingPhone = strings.TrimSpace(req.ShippingPhone)
+		req.ShippingAddress = strings.TrimSpace(req.ShippingAddress)
+		req.ShippingCity = strings.TrimSpace(req.ShippingCity)
+		req.ShippingState = strings.TrimSpace(req.ShippingState)
+		if req.ShippingName == "" || len([]rune(req.ShippingName)) > 120 {
+			return nil, "", "", errors.New("valid shipping recipient name is required")
 		}
-		if strings.TrimSpace(req.ShippingPhone) == "" || strings.TrimSpace(req.ShippingPhone) == "0000000000" {
+		if req.ShippingPhone == "" || req.ShippingPhone == "0000000000" || len([]rune(req.ShippingPhone)) > 20 {
 			return nil, "", "", errors.New("valid contact phone number is required")
 		}
-		if strings.TrimSpace(req.ShippingAddress) == "" {
-			return nil, "", "", errors.New("shipping street address is required")
-		}
-		if strings.TrimSpace(req.ShippingCity) == "" {
-			return nil, "", "", errors.New("shipping city is required")
-		}
-		if strings.TrimSpace(req.ShippingState) == "" {
-			return nil, "", "", errors.New("shipping state is required")
+		if len([]rune(req.ShippingAddress)) > 500 {
+			return nil, "", "", errors.New("shipping street address is too long")
 		}
 		cleanPin := strings.TrimSpace(req.ShippingZIPCode)
 		totalQuantity := 0
@@ -359,9 +516,27 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 			}
 			totalQuantity += item.Quantity
 		}
-		feePaise, err := s.quoteDelivery(checkoutConfig, req.CheckoutType, req.ShippingCity, cleanPin, totalQuantity, int64(math.Round(finalTotal*100)))
+		feePaise, err := s.quoteDelivery(checkoutConfig, req.CheckoutType, req.ShippingCity, cleanPin, totalQuantity, int64(math.Round(finalTotal*100)), false)
 		if err != nil {
 			return nil, "", "", err
+		}
+		if dir, ok := s.delhiverySvc.(PincodeLocationService); ok && (req.ShippingCity == "" || req.ShippingState == "") {
+			if resolvedCity, resolvedState, found := dir.LookupPincodeLocation(cleanPin); found {
+				if req.ShippingCity == "" {
+					req.ShippingCity = resolvedCity
+				}
+				if req.ShippingState == "" {
+					req.ShippingState = resolvedState
+				}
+			}
+		}
+		if req.CheckoutType == "hyderabad_instant" && strings.HasPrefix(cleanPin, "500") {
+			if req.ShippingCity == "" {
+				req.ShippingCity = "Hyderabad"
+			}
+			if req.ShippingState == "" {
+				req.ShippingState = "Telangana"
+			}
 		}
 		shippingCost = float64(feePaise) / 100
 		req.ShippingZIPCode = cleanPin
@@ -422,11 +597,13 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 	if req.ExpectedTotalPaise != nil && *req.ExpectedTotalPaise != int64(math.Round(finalTotal*100)) {
 		return nil, "", "", &PriceChangedError{TotalPaise: int64(math.Round(finalTotal * 100))}
 	}
-	randBytes := make([]byte, 4)
-	if _, err := rand.Read(randBytes); err != nil {
-		randBytes = []byte{byte(time.Now().UnixNano()), byte(time.Now().UnixNano() >> 8), byte(time.Now().UnixNano() >> 16), byte(time.Now().UnixNano() >> 24)}
+	if orderID == "" {
+		var randomID [16]byte
+		if _, err := rand.Read(randomID[:]); err != nil {
+			return nil, "", "", err
+		}
+		orderID = "ORD_" + hex.EncodeToString(randomID[:])
 	}
-	orderID := fmt.Sprintf("ORD_%d_%s", time.Now().Unix(), hex.EncodeToString(randBytes))
 
 	var providerOrderID string
 	var checkoutURL string
@@ -437,13 +614,7 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 		checkoutURL = "/checkout-success"
 		orderStatus = "pending_payment"
 	} else {
-		keyID := os.Getenv("RAZORPAY_KEY_ID")
-		keySecret := os.Getenv("RAZORPAY_KEY_SECRET")
-
-		if keyID == "" || keySecret == "" {
-			return nil, "", "", errors.New("online payment is temporarily unavailable")
-		}
-		rzpOrderID, err := createRazorpayOrder(finalTotal, orderID, keyID, keySecret)
+		rzpOrderID, err := s.createPaymentOrder(finalTotal, orderID)
 		if err != nil {
 			slog.Error("Razorpay API order creation failed", "error", err)
 			return nil, "", "", errors.New("online payment is temporarily unavailable")
@@ -454,6 +625,8 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 
 	order := &models.Order{
 		ID:                     orderID,
+		CheckoutUserID:         req.UserID,
+		CheckoutFingerprint:    fingerprint,
 		CustomerEmail:          req.CustomerEmail,
 		TotalAmount:            finalTotal,
 		DiscountAmt:            discountAmt,
@@ -485,12 +658,68 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 
 // RazorpayPayment is the provider payment entity used by the API and signed webhooks.
 type RazorpayPayment struct {
-	ID       string `json:"id"`
-	OrderID  string `json:"order_id"`
-	Amount   int64  `json:"amount"`
-	Currency string `json:"currency"`
-	Status   string `json:"status"`
-	Captured bool   `json:"captured"`
+	ID             string `json:"id"`
+	OrderID        string `json:"order_id"`
+	Amount         int64  `json:"amount"`
+	Currency       string `json:"currency"`
+	Status         string `json:"status"`
+	Captured       bool   `json:"captured"`
+	AmountRefunded int64  `json:"amount_refunded"`
+}
+
+func (s *orderService) VerifyPaymentResolution(orderID, action, refundID string) (string, error) {
+	order, err := s.orderRepo.GetOrder(orderID)
+	if err != nil {
+		return "", err
+	}
+	if order.Status != "payment_review" || order.RazorpayPaymentID == "" {
+		return "", repository.ErrPaymentReviewConflict
+	}
+	return verifyPaymentResolution(order, action, refundID, fetchRazorpay)
+}
+
+func verifyPaymentResolution(order *models.Order, action, refundID string, fetch func(string, any) error) (string, error) {
+	amount := int64(math.Round(order.TotalAmount * 100))
+	switch action {
+	case "fulfill":
+		var payment RazorpayPayment
+		if err := fetch("payments/"+url.PathEscape(order.RazorpayPaymentID), &payment); err != nil {
+			return "", ErrPaymentNeedsConfirmation
+		}
+		if payment.ID != order.RazorpayPaymentID || payment.OrderID != order.RazorpayOrderID ||
+			payment.Currency != "INR" || payment.Amount != amount || !payment.Captured ||
+			payment.Status != "captured" || payment.AmountRefunded != 0 {
+			return "", errors.New("Razorpay has not confirmed an unrefunded full payment")
+		}
+	case "refund":
+		if !strings.HasPrefix(refundID, "rfnd_") || len(refundID) > 64 {
+			return "", errors.New("provide the Razorpay refund ID")
+		}
+		var refund struct {
+			ID        string `json:"id"`
+			PaymentID string `json:"payment_id"`
+			Amount    int64  `json:"amount"`
+			Currency  string `json:"currency"`
+			Status    string `json:"status"`
+		}
+		if err := fetch("refunds/"+url.PathEscape(refundID), &refund); err != nil {
+			return "", ErrPaymentNeedsConfirmation
+		}
+		if refund.ID != refundID || refund.PaymentID != order.RazorpayPaymentID ||
+			refund.Amount != amount || refund.Currency != "INR" || refund.Status != "processed" {
+			return "", errors.New("Razorpay has not confirmed a full refund for this payment")
+		}
+	default:
+		return "", errors.New("invalid payment resolution")
+	}
+	return order.RazorpayPaymentID, nil
+}
+
+func (s *orderService) RetryOrderGift(order *models.Order) error {
+	if order.UnlockedGift != "" {
+		return nil
+	}
+	return s.awardOrderGift(order, &models.OrderVerifyResponse{})
 }
 
 var ErrPaymentNeedsConfirmation = errors.New("payment status is pending confirmation")
@@ -600,6 +829,10 @@ func (s *orderService) completePayment(order *models.Order, paymentID string) (*
 		if changed {
 			slog.Warn("Payment captured after order cancellation", "order_id", order.ID)
 		}
+		return response, nil
+	}
+	if status == "refunded" {
+		response.Message = "Payment refunded"
 		return response, nil
 	}
 	if status == "paid" && response.UnlockedGift == "" && s.couponSvc != nil {
@@ -720,12 +953,12 @@ func (s *orderService) RefreshShipmentTracking(ctx context.Context) error {
 	return errors.Join(saveErrors...)
 }
 
-func (s *orderService) GetAllOrders(email string) ([]models.Order, error) {
-	return s.orderRepo.GetAllOrders(email)
+func (s *orderService) GetAllOrders(scope models.OrderListScope) ([]models.Order, error) {
+	return s.orderRepo.GetAllOrders(scope)
 }
 
-func (s *orderService) GetOrdersPaginated(email string, limit, offset int, search, status, orderType string) ([]models.Order, int, error) {
-	return s.orderRepo.GetOrdersPaginated(email, limit, offset, search, status, orderType)
+func (s *orderService) GetOrdersPaginated(scope models.OrderListScope, limit, offset int, search, status, orderType string) ([]models.Order, int, error) {
+	return s.orderRepo.GetOrdersPaginated(scope, limit, offset, search, status, orderType)
 }
 
 func (s *orderService) ConfirmPickup(orderID string) error {
@@ -733,7 +966,7 @@ func (s *orderService) ConfirmPickup(orderID string) error {
 }
 
 func (s *orderService) CleanupAbandonedOrders(cutoff time.Duration) (int, error) {
-	orders, err := s.orderRepo.GetAllOrders("")
+	orders, err := s.orderRepo.GetAllOrders(models.OrderListScope{})
 	if err != nil {
 		return 0, err
 	}
@@ -832,7 +1065,7 @@ func (s *orderService) ApplyCarrierTrackingUpdate(orderID, carrierStatus, tracki
 
 func (s *orderService) ConfirmPreorderPickup(orderID, adminEmail, notes string) error {
 	err := s.orderRepo.ConfirmPreorderPickup(orderID, adminEmail, notes)
-	if err != nil && err.Error() == "order already collected" {
+	if errors.Is(err, repository.ErrAlreadyCollected) {
 		return nil
 	}
 	return err
@@ -843,25 +1076,7 @@ func (s *orderService) MarkPreorderPickupReady(orderID string) error {
 }
 
 func (s *orderService) MarkAllPreorderPickupReady() (int, error) {
-	count, err := s.orderRepo.MarkAllPreorderPickupReady()
-	if err != nil {
-		return 0, err
-	}
-
-	go func() {
-		orders, err := s.orderRepo.GetPreorderPickupOrders("ready_for_pickup")
-		if err == nil {
-			pickupCfg, _ := s.configSvc.GetPreorderPickupConfig()
-			if pickupCfg == nil {
-				pickupCfg = &models.PreorderPickupConfig{}
-			}
-			for i := range orders {
-				_ = s.SendPickupReadyNotification(&orders[i], pickupCfg)
-			}
-		}
-	}()
-
-	return count, nil
+	return s.orderRepo.MarkAllPreorderPickupReady()
 }
 
 func (s *orderService) GetPreorderPickupOrders(filter string) ([]models.Order, error) {
@@ -870,28 +1085,6 @@ func (s *orderService) GetPreorderPickupOrders(filter string) ([]models.Order, e
 
 func (s *orderService) GetPreorderPickupAudit(orderID string) ([]models.PreorderPickupAuditEntry, error) {
 	return s.orderRepo.GetPreorderPickupAudit(orderID)
-}
-
-func (s *orderService) SendPickupReadyNotification(order *models.Order, pickupCfg *models.PreorderPickupConfig) error {
-	if order.PickupNotificationSent {
-		return nil
-	}
-	snapshotCfg := pickupCfg
-	if order.PickupLocationSnapshot != "" {
-		var snapshot models.PreorderPickupConfig
-		if err := json.Unmarshal([]byte(order.PickupLocationSnapshot), &snapshot); err == nil {
-			snapshotCfg = &snapshot
-		}
-	}
-	mapsInfo := ""
-	if snapshotCfg.MapsLink != "" {
-		mapsInfo = " | Maps: " + snapshotCfg.MapsLink
-	}
-	fmt.Printf("[PICKUP NOTIFICATION] Order: %s | Customer: %s | Location: %s | Address: %s%s | Instructions: %s | Availability: %s | Contact: %s | Pickup Date: %s\n",
-		order.ID, order.CustomerEmail, snapshotCfg.LocationName, snapshotCfg.Address,
-		mapsInfo, snapshotCfg.Instructions, snapshotCfg.Availability,
-		snapshotCfg.ContactInfo, snapshotCfg.EstimatedPickupDate)
-	return s.orderRepo.MarkPickupNotificationSent(order.ID)
 }
 
 func (s *orderService) ResolveDeliveryDispatch(orderID, tracking string) error {
@@ -936,4 +1129,134 @@ func (s *orderService) DispatchPendingOrders(orderID string) (dispatchedCount in
 		}
 	}
 	return dispatchedCount, failedCount, errors.Join(batchErr, errors.Join(saveErrors...))
+}
+
+var ErrOrderNotFound = errors.New("order not found")
+var ErrInvalidAddressUpdate = errors.New("invalid shipping address update")
+var ErrOrderNotEditable = errors.New("shipping address can no longer be updated for this order")
+
+// LookupPincodeLocation returns cached or fallback city/state for a serviceable pincode.
+func (s *orderService) LookupPincodeLocation(checkoutType, pin string) (string, string) {
+	cleanPin := strings.TrimSpace(pin)
+	if dir, ok := s.delhiverySvc.(PincodeLocationService); ok {
+		if city, state, found := dir.LookupPincodeLocation(cleanPin); found {
+			return city, state
+		}
+	}
+	if checkoutType == "hyderabad_instant" && strings.HasPrefix(cleanPin, "500") {
+		return "Hyderabad", "Telangana"
+	}
+	return "", ""
+}
+
+// UpdateOrderShippingAddress completes or updates recipient & street address on an editable delivery order.
+func (s *orderService) UpdateOrderShippingAddress(orderID string, req *models.OrderAddressUpdateRequest) (*models.Order, error) {
+	if s.addressStore == nil {
+		return nil, errors.New("order address updates are not configured")
+	}
+	if req == nil {
+		return nil, fmt.Errorf("%w: empty request", ErrInvalidAddressUpdate)
+	}
+	order, err := s.orderRepo.GetOrder(orderID)
+	if err != nil || order == nil {
+		return nil, ErrOrderNotFound
+	}
+	if (order.CheckoutType != "delivery" && order.CheckoutType != "hyderabad_instant") || order.FulfilmentType == models.FulfilmentTypePreorderStorePickup {
+		return nil, fmt.Errorf("%w: store pickup orders do not require a delivery address", ErrOrderNotEditable)
+	}
+	switch order.Status {
+	case "cancelled", "payment_failed", "dispatching", "shipped", "delivered", "dispatched_instant", "picked_up", "COLLECTED", "ready_for_pickup", "refunded":
+		return nil, ErrOrderNotEditable
+	}
+
+	street := strings.TrimSpace(req.ShippingAddress)
+	landmark := strings.TrimSpace(req.Landmark)
+	city := strings.TrimSpace(req.ShippingCity)
+	state := strings.TrimSpace(req.ShippingState)
+	name := strings.TrimSpace(req.ShippingName)
+	phone := strings.TrimSpace(req.ShippingPhone)
+
+	if name == "" {
+		name = strings.TrimSpace(order.ShippingName)
+	}
+	if phone == "" {
+		phone = strings.TrimSpace(order.ShippingPhone)
+	}
+	if city == "" {
+		city = strings.TrimSpace(order.ShippingCity)
+	}
+	if state == "" {
+		state = strings.TrimSpace(order.ShippingState)
+	}
+
+	if len([]rune(street)) < 3 || len([]rune(street)) > 350 {
+		return nil, fmt.Errorf("%w: please enter your flat, house number, and street address", ErrInvalidAddressUpdate)
+	}
+	if len([]rune(landmark)) > 150 {
+		return nil, fmt.Errorf("%w: landmark must be 150 characters or fewer", ErrInvalidAddressUpdate)
+	}
+	if len([]rune(city)) < 2 || len([]rune(city)) > 80 {
+		return nil, fmt.Errorf("%w: please enter a valid city", ErrInvalidAddressUpdate)
+	}
+	if len([]rune(state)) < 2 || len([]rune(state)) > 80 {
+		return nil, fmt.Errorf("%w: please enter a valid state", ErrInvalidAddressUpdate)
+	}
+	if name == "" || len([]rune(name)) > 120 {
+		return nil, fmt.Errorf("%w: valid recipient name is required", ErrInvalidAddressUpdate)
+	}
+	if phone == "" || phone == "0000000000" || len([]rune(phone)) < 8 || len([]rune(phone)) > 20 {
+		return nil, fmt.Errorf("%w: valid contact phone number is required", ErrInvalidAddressUpdate)
+	}
+	if order.CheckoutType == "hyderabad_instant" {
+		lowerCity := strings.ToLower(city)
+		if lowerCity != "hyderabad" && lowerCity != "secunderabad" {
+			return nil, fmt.Errorf("%w: Hyderabad Instant orders must be in Hyderabad or Secunderabad for pincode %s", ErrInvalidAddressUpdate, order.ShippingZIPCode)
+		}
+	}
+
+	combinedAddress := street
+	if landmark != "" {
+		combinedAddress = fmt.Sprintf("%s, Landmark: %s", street, landmark)
+	}
+
+	if err := s.addressStore.UpdateOrderShippingAddress(order.ID, name, phone, combinedAddress, city, state); err != nil {
+		if errors.Is(err, repository.ErrShippingAddressConflict) {
+			return nil, ErrOrderNotEditable
+		}
+		return nil, err
+	}
+
+	order.ShippingName = name
+	order.ShippingPhone = phone
+	order.ShippingAddress = combinedAddress
+	order.ShippingCity = city
+	order.ShippingState = state
+	_ = s.LoadOrderDetails(order)
+	return order, nil
+}
+
+// ProcessAddressReminders sends up to two automated reminders for paid delivery orders missing street address.
+func (s *orderService) ProcessAddressReminders(emailer AddressReminderEmailer) (int, error) {
+	if s.addressStore == nil || emailer == nil {
+		return 0, nil
+	}
+	now := time.Now()
+	tasks, err := s.addressStore.ClaimOrdersNeedingAddressReminder(25, now.Add(-20*time.Minute), now.Add(-18*time.Hour))
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	var sendErrs []error
+	for i := range tasks {
+		err := emailer.SendAddressReminder(&tasks[i].Order, tasks[i].ReminderNumber)
+		if finishErr := s.addressStore.FinishAddressReminder(tasks[i], err == nil); finishErr != nil {
+			sendErrs = append(sendErrs, finishErr)
+		}
+		if err != nil {
+			sendErrs = append(sendErrs, fmt.Errorf("address reminder %d for %s: %w", tasks[i].ReminderNumber, tasks[i].Order.ID, err))
+			continue
+		}
+		sent++
+	}
+	return sent, errors.Join(sendErrs...)
 }

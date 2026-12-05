@@ -7,14 +7,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Portal | The Ethnic Touch</title>
     <link rel="manifest" href="/admin/manifest.webmanifest">
-    <link rel="stylesheet" href="/admin/admin.css?v=15">
+    <link rel="stylesheet" href="/admin/admin.css?v=26">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
         href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap"
         rel="stylesheet">
     <!-- QR Code Scanner Library -->
-    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" type="text/javascript"></script>
     <!-- Firebase SDK (Compat) -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
@@ -68,7 +68,7 @@
             <span class="mobile-admin-pill">Admin</span>
         </div>
         <div class="mobile-topbar-actions">
-            <button class="mobile-quick-scan-btn" id="mobileQuickScanBtn" type="button" title="Quick Scan Pickup QR">
+            <button class="mobile-quick-scan-btn" id="mobileQuickScanBtn" type="button" title="Quick Scan pickup QR">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                     <path d="M3 7V5a2 2 0 0 1 2-2h2" />
                     <path d="M17 3h2a2 2 0 0 1 2 2v2" />
@@ -225,6 +225,12 @@
             </ul>
         </nav>
         <div class="sidebar-footer">
+            <button id="adminOrderAlertsMenu" type="button" hidden>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>
+                </svg>
+                Order notifications
+            </button>
             <button id="logoutAdminBtn" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -254,10 +260,6 @@
 
         <!-- Dashboard Tab -->
         <div id="tab-dashboard" class="tab-content active">
-            <div class="admin-order-alerts" style="margin-bottom: 1rem;">
-                <button id="adminOrderAlertsButton" class="btn-secondary" type="button" hidden style="display: none;">Enable order alerts</button>
-                <span id="adminOrderAlertsStatus" role="status"></span>
-            </div>
             <div class="stats-grid">
                 <div class="stat-card stat-card-revenue">
                     <div class="stat-card-header">
@@ -323,9 +325,9 @@
 
             <!-- Quick Actions Banner for Mobile & Desktop -->
             <div class="dashboard-quick-actions">
-                <div class="quick-action-card"
+                <button type="button" class="quick-action-card"
                     onclick="const t = document.querySelector('nav li[data-tab=\'pickup-scanner\']'); if(t) t.click();">
-                    <div class="qa-icon amber-glow">
+                    <span class="qa-icon amber-glow">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <path d="M3 7V5a2 2 0 0 1 2-2h2" />
@@ -334,45 +336,45 @@
                             <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
                             <rect x="7" y="7" width="10" height="10" rx="1" />
                         </svg>
-                    </div>
-                    <div class="qa-info">
+                    </span>
+                    <span class="qa-info">
                         <strong>Pickup Scanner</strong>
                         <span>Scan customer QR pass to hand over orders</span>
-                    </div>
-                    <span class="qa-arrow">&rsaquo;</span>
-                </div>
-                <div class="quick-action-card"
+                    </span>
+                    <span class="qa-arrow" aria-hidden="true">&rsaquo;</span>
+                </button>
+                <button type="button" class="quick-action-card"
                     onclick="const t = document.querySelector('nav li[data-tab=\'orders\']'); if(t) t.click();">
-                    <div class="qa-icon blue-glow">
+                    <span class="qa-icon blue-glow">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <circle cx="9" cy="21" r="1" />
                             <circle cx="20" cy="21" r="1" />
                             <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
                         </svg>
-                    </div>
-                    <div class="qa-info">
+                    </span>
+                    <span class="qa-info">
                         <strong>View Orders</strong>
                         <span>Manage packing, shipping and deliveries</span>
-                    </div>
-                    <span class="qa-arrow">&rsaquo;</span>
-                </div>
-                <div class="quick-action-card admin-only"
+                    </span>
+                    <span class="qa-arrow" aria-hidden="true">&rsaquo;</span>
+                </button>
+                <button type="button" class="quick-action-card admin-only"
                     onclick="const t = document.querySelector('nav li[data-tab=\'products\']'); if(t) t.click();">
-                    <div class="qa-icon emerald-glow">
+                    <span class="qa-icon emerald-glow">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
                             <line x1="3" y1="6" x2="21" y2="6" />
                             <path d="M16 10a4 4 0 0 1-8 0" />
                         </svg>
-                    </div>
-                    <div class="qa-info">
+                    </span>
+                    <span class="qa-info">
                         <strong>Product Inventory</strong>
                         <span>Update sizes, stock and prices</span>
-                    </div>
-                    <span class="qa-arrow">&rsaquo;</span>
-                </div>
+                    </span>
+                    <span class="qa-arrow" aria-hidden="true">&rsaquo;</span>
+                </button>
                 <button type="button" class="quick-action-card admin-only" style="text-align: left; font: inherit;"
                     onclick="document.querySelector('nav li[data-tab=\'sales\']')?.click()">
                     <span class="qa-icon bronze-glow" aria-hidden="true">
@@ -389,25 +391,68 @@
                     </span>
                     <span class="qa-arrow" aria-hidden="true">&rsaquo;</span>
                 </button>
-                <div class="quick-action-card admin-only"
+                <button type="button" class="quick-action-card admin-only"
                     onclick="const t = document.querySelector('nav li[data-tab=\'flashdrop\']'); if(t) t.click();">
-                    <div class="qa-icon bronze-glow">
+                    <span class="qa-icon bronze-glow">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                         </svg>
-                    </div>
-                    <div class="qa-info">
+                    </span>
+                    <span class="qa-info">
                         <strong>Flash Loom Spotlight</strong>
                         <span>Configure countdown duration & spotlit kurti</span>
-                    </div>
-                    <span class="qa-arrow">&rsaquo;</span>
-                </div>
+                    </span>
+                    <span class="qa-arrow" aria-hidden="true">&rsaquo;</span>
+                </button>
             </div>
         </div>
 
         <!-- Products Tab -->
         <div id="tab-products" class="tab-content">
+            <details id="shopping-growth" class="admin-disclosure admin-settings-panel">
+                <summary>Shopping drops and alert demand</summary>
+                <div class="admin-settings-body">
+                    <form id="shopping-drop-form">
+                        <div class="admin-settings-grid">
+                            <label class="admin-settings-wide">Saved drop
+                                <select id="shopping-drop-list"><option value="">New drop</option></select>
+                            </label>
+                            <label>Title
+                                <input name="title" required maxlength="80">
+                            </label>
+                            <label>URL slug
+                                <input name="slug" required maxlength="80" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="weekend-cotton" aria-describedby="shopping-slug-help">
+                                <small id="shopping-slug-help">Used in the link you share, such as /drop/weekend-cotton.</small>
+                            </label>
+                            <label>Starts (IST)
+                                <input name="starts" required type="datetime-local">
+                            </label>
+                            <label>Ends (IST)
+                                <input name="ends" required type="datetime-local">
+                            </label>
+                            <label class="admin-settings-wide">Product IDs
+                                <textarea name="products" rows="3" required maxlength="2500" aria-describedby="shopping-product-help"></textarea>
+                                <small id="shopping-product-help">Separate IDs with commas.</small>
+                            </label>
+                        </div>
+                        <label class="admin-option-row">
+                            <span>Publish storefront link</span>
+                            <span class="modern-toggle-switch">
+                                <input type="checkbox" name="published"><span class="modern-toggle-slider" aria-hidden="true"></span>
+                            </span>
+                        </label>
+                        <div class="admin-settings-actions">
+                            <p id="shopping-admin-status" role="status"></p>
+                            <button class="btn-primary" type="submit">Save drop</button>
+                        </div>
+                    </form>
+                    <section class="admin-settings-demand" aria-labelledby="shopping-alert-counts-heading">
+                        <h3 id="shopping-alert-counts-heading">Alert requests</h3>
+                        <ul id="shopping-alert-counts"><li>Loading alert requests…</li></ul>
+                    </section>
+                </div>
+            </details>
             <div class="table-container">
                 <table id="productsTable">
                     <thead>
@@ -429,53 +474,41 @@
 
         <!-- Orders Tab -->
         <div id="tab-orders" class="tab-content">
-            <div class="orders-filter-bar"
-                style="margin-bottom: 1rem; display: flex; justify-content: space-between; gap: 0.85rem; flex-wrap: wrap; align-items: center;">
-                <div class="orders-search-wrapper" style="flex: 1; min-width: 220px;">
-                    <input type="text" id="orderSearchInput" placeholder="🔍 Search Order ID, customer, phone, tracking..."
-                        style="width: 100%; padding: 0.5rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; background: #fff;"
-                        oninput="handleOrderSearchInput(this.value)">
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <label for="ordersTypeFilter"
-                        style="font-weight: 500; font-size: 0.85rem; margin-right: 4px; color: #475569;">Type:</label>
-                    <select id="ordersTypeFilter"
-                        style="padding: 0.45rem 0.6rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font-size: 0.85rem;"
-                        onchange="loadOrders(true)">
-                        <option value="all">All Types</option>
-                        <option value="pickup">Store Pickup Only</option>
-                        <option value="delivery">Online Delivery Only</option>
-                    </select>
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <label for="ordersFilter"
-                        style="font-weight: 500; font-size: 0.85rem; margin-right: 4px; color: #475569;">View:</label>
-                    <select id="ordersFilter"
-                        style="padding: 0.45rem 0.6rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font-size: 0.85rem;"
-                        onchange="loadOrders(true)">
-                        <option value="actual">Actual Orders (Confirmed/Paid)</option>
-                        <option value="payment_review">Payments Needing Review</option>
-                        <option value="dispatch_review">Shipments Needing Attention</option>
-                        <option value="all">All Orders (Including Pending/Abandoned)</option>
-                    </select>
-                </div>
-                <button type="button" id="btnDelhiveryBatch" class="btn" onclick="triggerDelhiveryBatchPickup()"
-                    style="padding: 0.45rem 0.9rem; font-size: 0.85rem; background: #2D2A26; color: #fff; border: none; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                    🚚 Dispatch Delhivery Batch
-                </button>
+            <div class="order-tools">
+                <label class="order-search">Search orders
+                    <input type="search" id="orderSearchInput" placeholder="Order ID, customer, phone or tracking" oninput="handleOrderSearchInput(this.value)">
+                </label>
+                <details class="order-filters">
+                    <summary><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7h10m4 0h4M3 17h4m4 0h10"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Filters <span id="orderViewSummary">Confirmed &amp; paid</span></summary>
+                    <div class="order-filter-fields">
+                        <fieldset>
+                            <legend>Fulfillment</legend>
+                            <label><input type="radio" name="orderFulfillment" value="all" checked> All types</label>
+                            <label><input type="radio" name="orderFulfillment" value="pickup"> Store pickup</label>
+                            <label><input type="radio" name="orderFulfillment" value="delivery"> Delivery</label>
+                        </fieldset>
+                        <fieldset>
+                            <legend>Order view</legend>
+                            <label><input type="radio" name="orderView" value="actual" checked> Confirmed &amp; paid</label>
+                            <label><input type="radio" name="orderView" value="spin_review"> Spins needing ownership review</label>
+                            <label><input type="radio" name="orderView" value="payment_review"> Payments needing review</label>
+                            <label><input type="radio" name="orderView" value="dispatch_review"> Shipments needing attention</label>
+                            <label><input type="radio" name="orderView" value="all"> All orders</label>
+                        </fieldset>
+                        <button type="button" class="btn-secondary" id="orderFiltersDone">Done</button>
+                    </div>
+                </details>
+                <button type="button" id="btnDelhiveryBatch" class="btn-primary" onclick="triggerDelhiveryBatchPickup()">Dispatch Delhivery batch</button>
             </div>
             <div class="table-container">
                 <table id="ordersTable">
                     <thead>
                         <tr>
-                            <th>Order ID</th>
-                            <th>Actions</th>
-                            <th>Customer</th>
-                            <th>Amount</th>
-                            <th>Items</th>
-                            <th>Status</th>
-                            <th>Tracking Information</th>
-                            <th>Date</th>
+                            <th scope="col">Order</th>
+                            <th scope="col">Customer</th>
+                            <th scope="col">Total</th>
+                            <th scope="col">Fulfillment</th>
+                            <th scope="col">Status</th>
                         </tr>
                     </thead>
                     <tbody></tbody>
@@ -485,8 +518,8 @@
                         style="display: none; padding: 0.55rem 1.6rem; font-size: 0.88rem; font-weight: 600; border-radius: 20px; background: #FAF7F2; border: 1.5px solid #D4A373; color: #8C5835; cursor: pointer;">
                         Load More Orders
                     </button>
-                    <div id="ordersLoadingSpinner" style="display: none; font-size: 0.85rem; color: #8C5835; font-weight: 500;">
-                        <span style="display: inline-block; width: 14px; height: 14px; border: 2px solid #D4A373; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px;"></span>
+                    <div id="ordersLoadingSpinner" role="status" style="display: none; font-size: 0.85rem; color: #8C5835; font-weight: 500;">
+                        <span style="display: inline-block; width: 14px; height: 14px; border: 2px solid #D4A373; border-top-color: transparent; border-radius: 50%; animation: admin-loader-spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px;"></span>
                         Loading more orders...
                     </div>
                     <div id="ordersEndMessage" style="display: none; font-size: 0.85rem; color: #999;">
@@ -521,7 +554,7 @@
         <div id="tab-profiles" class="tab-content">
             <div class="profiles-filter-bar" style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
                 <div style="flex: 1; min-width: 240px;">
-                    <input type="text" id="customerSearchInput" placeholder="🔍 Search customers by name, email, or phone..."
+                    <input type="search" aria-label="Search customer profiles" id="customerSearchInput" placeholder="Search customers by name, email, or phone..."
                         style="width: 100%; padding: 0.5rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; background: #fff;"
                         oninput="handleCustomerSearchInput(this.value)">
                 </div>
@@ -547,7 +580,7 @@
                         Load More Customers
                     </button>
                     <div id="profilesLoadingSpinner" style="display: none; font-size: 0.85rem; color: #8C5835; font-weight: 500;">
-                        <span style="display: inline-block; width: 14px; height: 14px; border: 2px solid #D4A373; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px;"></span>
+                        <span style="display: inline-block; width: 14px; height: 14px; border: 2px solid #D4A373; border-top-color: transparent; border-radius: 50%; animation: admin-loader-spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px;"></span>
                         Loading more customers...
                     </div>
                     <div id="profilesEndMessage" style="display: none; font-size: 0.85rem; color: #999;">
@@ -560,6 +593,8 @@
 
         <!-- Coupons Tab -->
         <div id="tab-coupons" class="tab-content">
+            <details class="admin-disclosure">
+                <summary>Welcome offer settings</summary>
             <!-- 1. Homepage Featured Welcome Coupon Card UI Config -->
             <div
                 style="background: #FFF; padding: 2rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.04); box-shadow: 0 4px 10px rgba(0,0,0,0.02); margin-bottom: 2rem;">
@@ -568,7 +603,7 @@
                     <div>
                         <h3
                             style="font-family: var(--font-heading); font-size: 1.35rem; margin-bottom: 0.35rem; color: #2D2A26;">
-                            Homepage Welcome Coupon Card (VIP Voucher UI)
+                            Homepage welcome offer
                         </h3>
                         <p style="color: var(--color-text-light); font-size: 0.88rem; margin: 0;">
                             Configure the first-order discount coupon card displayed on the homepage with the
@@ -585,7 +620,7 @@
                     style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem;">
                     <div>
                         <label
-                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;">
+                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;" for="vip_code">
                             Coupon Code
                         </label>
                         <input type="text" id="vip_code" placeholder="WELCOME10"
@@ -593,7 +628,7 @@
                     </div>
                     <div>
                         <label
-                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;">
+                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;" for="vip_discount_percent">
                             Discount Percentage (%)
                         </label>
                         <input type="number" id="vip_discount_percent" placeholder="10" min="1" max="100"
@@ -603,7 +638,7 @@
 
                 <div style="margin-bottom: 1.25rem;">
                     <label
-                        style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;">
+                        style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;" for="vip_title">
                         Card Headline Title
                     </label>
                     <input type="text" id="vip_title" placeholder="Get 10% Off Your First Order"
@@ -612,7 +647,7 @@
 
                 <div>
                     <label
-                        style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;">
+                        style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;" for="vip_desc">
                         Offer Subtitle / Description
                     </label>
                     <textarea id="vip_desc" rows="2"
@@ -621,6 +656,7 @@
                 </div>
             </div>
 
+            </details>
             <!-- 2. All Active Discount & Gift Coupons Table -->
             <div
                 style="background: #FFF; padding: 2rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.04); box-shadow: 0 4px 10px rgba(0,0,0,0.02);">
@@ -634,11 +670,7 @@
                             All valid checkout discount codes, minimum order requirements, and usage limits.
                         </p>
                     </div>
-                    <button type="button" class="btn-primary"
-                        onclick="document.getElementById('couponModal').style.display = 'flex'"
-                        style="padding: 0.65rem 1.4rem; font-size: 0.88rem;">
-                        + Create New Coupon
-                    </button>
+
                 </div>
                 <div class="table-container" style="box-shadow: none; border: 1px solid #F0ECE6;">
                     <table id="couponsTable">
@@ -661,6 +693,8 @@
 
         <!-- Instagram Reels & Shoppable Showcase Tab -->
         <div id="tab-reels" class="tab-content">
+            <details class="admin-disclosure">
+                <summary>Instagram account settings</summary>
             <!-- Instagram Global Account Settings -->
             <div
                 style="background: #FFF; padding: 2rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.04); box-shadow: 0 4px 10px rgba(0,0,0,0.02); margin-bottom: 2rem;">
@@ -684,7 +718,7 @@
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem;">
                     <div>
                         <label
-                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;">
+                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;" for="insta_handle">
                             Instagram Handle (without @)
                         </label>
                         <input type="text" id="insta_handle" placeholder="theethnictouch.co"
@@ -692,7 +726,7 @@
                     </div>
                     <div>
                         <label
-                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;">
+                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; color: #4A4641;" for="insta_profile_url">
                             Full Instagram Profile URL
                         </label>
                         <input type="url" id="insta_profile_url"
@@ -702,6 +736,7 @@
                 </div>
             </div>
 
+            </details>
             <!-- Configured Shoppable Reels List -->
             <div
                 style="background: #FFF; padding: 2rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.04); box-shadow: 0 4px 10px rgba(0,0,0,0.02);">
@@ -722,12 +757,9 @@
                         <button type="button" class="btn-secondary" onclick="syncAllInstaThumbnails()"
                             id="btnSyncAllThumbs"
                             style="display: flex; align-items: center; gap: 6px; padding: 0.7rem 1.2rem; cursor: pointer;">
-                            ⚡ Sync All Insta Thumbnails
+                            Sync All Insta Thumbnails
                         </button>
-                        <button type="button" class="btn-primary" onclick="openAddReelModal()"
-                            style="display: flex; align-items: center; gap: 6px; padding: 0.7rem 1.4rem;">
-                            + Add New Reel
-                        </button>
+
                     </div>
                 </div>
 
@@ -743,7 +775,7 @@
             <section class="sale-settings-card" aria-labelledby="siteSaleHeading">
                 <form id="siteSaleForm">
                     <header class="sale-settings-header">
-                        <h2 id="siteSaleHeading">Sitewide Sale</h2>
+                        <h2 id="siteSaleHeading">Campaign status</h2>
                         <label class="sale-settings-toggle">
                             <span class="modern-toggle-switch">
                                 <input name="enabled" type="checkbox">
@@ -799,13 +831,11 @@
                 style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem;">
                 <div>
                     <div style="display: flex; align-items: center; gap: 0.6rem;">
-                        <span style="font-size: 1.6rem;">⚡</span>
-                        <h2 style="font-family: var(--font-heading); font-size: 1.6rem; color: #2D2A26; margin: 0;">
-                            Flash Loom Drop Spotlight</h2>
+                            <h2 style="font-family: var(--font-heading); font-size: 1.6rem; color: #2D2A26; margin: 0;">
+                            Homepage spotlight</h2>
                     </div>
                     <p style="color: #666; font-size: 0.95rem; margin-top: 0.4rem; max-width: 650px;">
-                        Configure the limited-edition urgency card displayed on the storefront homepage. Choose
-                        automated rotation or spotlight a specific kurti with an auto-reverting countdown timer.
+                        Rotate products automatically or feature one kurti until its timer ends.
                     </p>
                 </div>
                 <div id="fdStatusBadge"
@@ -840,8 +870,8 @@
                                     <div style="flex: 1;">
                                         <div
                                             style="display: flex; align-items: center; justify-content: space-between;">
-                                            <strong style="font-size: 1rem; color: #2D2A26;">🔀 Randomly Rotate Products
-                                                from DB</strong>
+                                            <strong style="font-size: 1rem; color: #2D2A26;">Rotate products
+                                                from the catalog</strong>
                                             <span
                                                 style="font-size: 0.75rem; background: #E8F5E9; color: #2E7D32; padding: 2px 8px; border-radius: 4px; font-weight: 600;">Automated</span>
                                         </div>
@@ -858,7 +888,7 @@
                                     style="padding: 0 1.25rem 1.25rem; border-top: 1px dashed #E5E7EB; margin-top: 0.25rem; padding-top: 1rem;">
                                     <label
                                         style="display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 0.35rem; color: #2D2A26;">
-                                        ⏱️ Configure Rotation Cycle Interval
+                                        Configure Rotation Cycle Interval
                                     </label>
                                     <p style="font-size: 0.8rem; color: #666; margin: 0 0 0.75rem;">
                                         How long should each random kurti remain in the spotlight before rotating to the
@@ -867,7 +897,7 @@
                                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                                         <div>
                                             <label
-                                                style="display: block; font-size: 0.78rem; font-weight: 600; color: #555; margin-bottom: 0.25rem;">Cycle
+                                                style="display: block; font-size: 0.78rem; font-weight: 600; color: #555; margin-bottom: 0.25rem;" for="fd_random_hours">Cycle
                                                 Hours</label>
                                             <input type="number" id="fd_random_hours" min="0" max="72" value="6"
                                                 oninput="onRandomCycleInput()"
@@ -875,7 +905,7 @@
                                         </div>
                                         <div>
                                             <label
-                                                style="display: block; font-size: 0.78rem; font-weight: 600; color: #555; margin-bottom: 0.25rem;">Cycle
+                                                style="display: block; font-size: 0.78rem; font-weight: 600; color: #555; margin-bottom: 0.25rem;" for="fd_random_mins">Cycle
                                                 Minutes</label>
                                             <input type="number" id="fd_random_mins" min="0" max="59" value="0"
                                                 oninput="onRandomCycleInput()"
@@ -893,7 +923,7 @@
                                     style="margin-top: 4px; width: 18px; height: 18px; accent-color: #D4A373;">
                                 <div style="flex: 1;">
                                     <div style="display: flex; align-items: center; justify-content: space-between;">
-                                        <strong style="font-size: 1rem; color: #2D2A26;">🎯 Choose Specific Product
+                                        <strong style="font-size: 1rem; color: #2D2A26;">Choose Specific Product
                                             (With Auto-Expiry)</strong>
                                         <span
                                             style="font-size: 0.75rem; background: #FEF3C7; color: #B45309; padding: 2px 8px; border-radius: 4px; font-weight: 600;">Time-Limited</span>
@@ -919,7 +949,7 @@
                         <!-- Product Selector -->
                         <div style="margin-bottom: 1.5rem;">
                             <label
-                                style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Choose
+                                style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_product_select">Choose
                                 Kurti from Catalog</label>
                             <select id="fd_product_select" onchange="onFlashProductSelect()"
                                 style="width: 100%; padding: 0.8rem; border: 1px solid #D1D5DB; border-radius: 8px; font-size: 0.95rem; background: #fff; cursor: pointer;">
@@ -949,7 +979,7 @@
                             style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-bottom: 1.25rem;">
                             <div>
                                 <label
-                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Countdown
+                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_duration_hours">Countdown
                                     Hours</label>
                                 <input type="number" id="fd_duration_hours" min="0" max="72" value="6"
                                     oninput="updateCalculatedExpiry()"
@@ -957,7 +987,7 @@
                             </div>
                             <div>
                                 <label
-                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Countdown
+                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_duration_mins">Countdown
                                     Minutes</label>
                                 <input type="number" id="fd_duration_mins" min="0" max="59" value="0"
                                     oninput="updateCalculatedExpiry()"
@@ -968,7 +998,7 @@
                         <!-- Auto-Revert Expiry Notice -->
                         <div
                             style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 0.9rem 1rem; display: flex; align-items: flex-start; gap: 0.75rem;">
-                            <span style="font-size: 1.1rem; line-height: 1;">⏱️</span>
+
                             <div style="font-size: 0.86rem; color: #1E40AF; line-height: 1.45;">
                                 <strong>Auto-Revert Guarantee:</strong> Card will spotlight this item until
                                 <span id="fd_expiry_time_preview"
@@ -1003,14 +1033,14 @@
                             style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-bottom: 1.25rem;">
                             <div>
                                 <label
-                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Live
+                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_badge_text">Live
                                     Urgency Badge</label>
                                 <input type="text" id="fd_badge_text" value="SELLING FAST" oninput="updatePreviewCard()"
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #D1D5DB; border-radius: 8px; font-size: 0.95rem; box-sizing: border-box;">
                             </div>
                             <div>
                                 <label
-                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Remaining
+                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_remaining_stock">Remaining
                                     Stock Meter</label>
                                 <input type="number" id="fd_remaining_stock" min="1" max="99" value="4"
                                     oninput="updatePreviewCard()"
@@ -1023,7 +1053,7 @@
                             style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-bottom: 1.25rem;">
                             <div>
                                 <label
-                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Headline
+                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_title">Headline
                                     Prefix</label>
                                 <input type="text" id="fd_title" value="Customer Favorite: "
                                     oninput="updatePreviewCard()"
@@ -1031,7 +1061,7 @@
                             </div>
                             <div>
                                 <label
-                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Custom
+                                    style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_highlight">Custom
                                     Highlight Title</label>
                                 <input type="text" id="fd_highlight" placeholder="Leave blank to use Kurti name"
                                     oninput="updatePreviewCard()"
@@ -1041,7 +1071,7 @@
 
                         <div style="margin-bottom: 1.25rem;">
                             <label
-                                style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Card
+                                style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_desc">Card
                                 Description</label>
                             <textarea id="fd_desc" rows="2" oninput="updatePreviewCard()"
                                 style="width: 100%; padding: 0.8rem; border: 1px solid #D1D5DB; border-radius: 8px; font-size: 0.95rem; box-sizing: border-box; resize: vertical;">Crafted in 100% soft Jaipur cotton with vibrant floral paisley motifs. Perfect for daily wear and office comfort. Only a few pieces left in stock!</textarea>
@@ -1049,7 +1079,7 @@
 
                         <div>
                             <label
-                                style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;">Quality
+                                style="display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; color: #333;" for="fd_feature_text">Quality
                                 Feature Pill</label>
                             <input type="text" id="fd_feature_text" value="100% Pure Breathable Cotton"
                                 oninput="updatePreviewCard()"
@@ -1060,7 +1090,7 @@
                     <!-- Action Save Button -->
                     <button type="button" id="fdSaveBtn" onclick="saveFlashDropConfig()"
                         style="width: 100%; padding: 1.1rem; font-size: 1.05rem; font-weight: 700; border-radius: 10px; background: #2D2A26; color: #FFF; border: none; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 0.5rem; box-shadow: 0 6px 20px rgba(45,42,38,0.2);">
-                        <span>⚡ Save & Publish Flash Drop Settings</span>
+                        <span>Save & Publish Flash Drop Settings</span>
                     </button>
                 </div>
 
@@ -1070,7 +1100,7 @@
                         style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
                         <span
                             style="font-weight: 700; font-size: 0.95rem; color: #2D2A26; display: flex; align-items: center; gap: 0.4rem;">
-                            📱 Live Storefront Customer View
+                            Live Storefront Customer View
                         </span>
                         <span id="pv_mode_badge"
                             style="font-size: 0.75rem; background: #E0E7FF; color: #3730A3; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Random
@@ -1166,7 +1196,7 @@
                         <!-- Feature Pill -->
                         <div
                             style="font-size: 0.78rem; color: #C4B9AD; display: flex; align-items: center; gap: 0.4rem;">
-                            ✨ <span id="pv_feature"></span>
+                            <span id="pv_feature"></span>
                         </div>
                     </div>
                 </div>
@@ -1175,17 +1205,19 @@
 
         <!-- Staff Tab -->
         <div id="tab-staff" class="tab-content">
+            <details class="admin-disclosure">
+                <summary>Add or update team member</summary>
             <div
                 style="background: #fff; padding: 2rem; border-radius: 12px; border: 1px solid #eee; margin-bottom: 2rem;">
                 <h3 style="margin-top: 0;">Add Team Member</h3>
                 <form id="staffForm" class="staff-add-form"
                     style="display: flex; gap: 1rem; align-items: flex-end; margin-top: 1rem;">
                     <div style="flex: 2;">
-                        <label>Email Address</label>
+                        <label for="staffEmail">Email Address</label>
                         <input type="email" id="staffEmail" required placeholder="employee@ethnictouch.com">
                     </div>
                     <div style="flex: 1;">
-                        <label>Role</label>
+                        <label for="staffRole">Role</label>
                         <select id="staffRole" required>
                             <option value="employee">Employee (Orders Only)</option>
                             <option value="admin">Admin (Full Access)</option>
@@ -1196,6 +1228,7 @@
                 </form>
             </div>
 
+            </details>
             <div class="table-container">
                 <table class="data-table" id="staffTable">
                     <thead>
@@ -1217,65 +1250,57 @@
 
         <!-- Settings Tab -->
         <div id="tab-settings" class="tab-content">
-            <!-- Authentication Settings -->
-            <div
-                style="background: #FFF; padding: 2.5rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.03); box-shadow: 0 4px 10px rgba(0,0,0,0.01); width: 100%; margin-bottom: 2rem;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h3 style="font-family: var(--font-heading); font-size: 1.4rem;">Authentication Settings</h3>
-                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
-                        <input type="checkbox" id="auth_phone_enabled"
-                            style="width: 18px; height: 18px; accent-color: var(--color-primary);">
-                        Enable Phone (OTP) Login
+            <details class="admin-disclosure admin-settings-panel">
+                <summary>Customer sign-in</summary>
+                <div class="admin-settings-body">
+                    <label class="admin-option-row">
+                        <span>Phone (OTP) sign-in <small>Allow customers to sign in with an SMS code as well as Google.</small></span>
+                        <span class="modern-toggle-switch">
+                            <input type="checkbox" id="auth_phone_enabled"><span class="modern-toggle-slider" aria-hidden="true"></span>
+                        </span>
                     </label>
+                    <div class="admin-settings-actions">
+                        <button type="button" class="btn-primary" onclick="saveAuthConfig()">Save sign-in settings</button>
+                    </div>
                 </div>
-                <p style="color: var(--color-text-light); font-size: 0.95rem; line-height: 1.5;">
-                    If disabled, users will only be able to sign in via Google. Phone number collection during profile
-                    completion will skip SMS verification.
-                </p>
-                <div style="text-align: right; margin-top: 2rem;">
-                    <button type="button" class="btn" onclick="saveAuthConfig()">Save Auth Settings</button>
+            </details>
+            <details class="admin-disclosure admin-settings-panel">
+                <summary>Checkout and delivery</summary>
+                <div class="admin-settings-body">
+                    <p class="admin-settings-description">Choose which fulfillment options customers can select at checkout.</p>
+                    <div class="admin-option-list">
+                        <label class="admin-option-row">
+                            <span>Standard delivery</span>
+                            <span class="modern-toggle-switch">
+                                <input type="checkbox" id="chk_standard_delivery"><span class="modern-toggle-slider" aria-hidden="true"></span>
+                            </span>
+                        </label>
+                        <label class="admin-option-row">
+                            <span>Hyderabad instant delivery</span>
+                            <span class="modern-toggle-switch">
+                                <input type="checkbox" id="chk_hyderabad_instant"><span class="modern-toggle-slider" aria-hidden="true"></span>
+                            </span>
+                        </label>
+                        <label class="admin-option-row">
+                            <span>Store pickup · Prepay online</span>
+                            <span class="modern-toggle-switch">
+                                <input type="checkbox" id="chk_store_pickup_prepay"><span class="modern-toggle-slider" aria-hidden="true"></span>
+                            </span>
+                        </label>
+                        <label class="admin-option-row">
+                            <span>Store pickup · Pay in store</span>
+                            <span class="modern-toggle-switch">
+                                <input type="checkbox" id="chk_store_pickup_instore"><span class="modern-toggle-slider" aria-hidden="true"></span>
+                            </span>
+                        </label>
+                    </div>
+                    <div class="admin-settings-actions">
+                        <button type="button" class="btn-primary" onclick="saveCheckoutConfig()">Save checkout settings</button>
+                    </div>
                 </div>
-            </div>
-
-            <!-- Checkout Settings -->
-            <div
-                style="background: #FFF; padding: 2.5rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.03); box-shadow: 0 4px 10px rgba(0,0,0,0.01); width: 100%; margin-bottom: 2rem;">
-                <h3 style="font-family: var(--font-heading); font-size: 1.4rem; margin-bottom: 1.5rem;">Checkout &
-                    Delivery Settings</h3>
-                <p style="color: var(--color-text-light); font-size: 0.95rem; line-height: 1.5; margin-bottom: 2rem;">
-                    Toggle which delivery and payment options are available during checkout. Disabled options will
-                    appear greyed out to customers.
-                </p>
-
-                <div style="display: flex; flex-direction: column; gap: 1.25rem;">
-                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
-                        <input type="checkbox" id="chk_standard_delivery"
-                            style="width: 18px; height: 18px; accent-color: var(--color-primary);">
-                        Enable Standard Delivery
-                    </label>
-                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
-                        <input type="checkbox" id="chk_hyderabad_instant"
-                            style="width: 18px; height: 18px; accent-color: var(--color-primary);">
-                        Enable Hyderabad Instant Delivery
-                    </label>
-                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
-                        <input type="checkbox" id="chk_store_pickup_prepay"
-                            style="width: 18px; height: 18px; accent-color: var(--color-primary);">
-                        Enable Store Pickup - Prepay Online
-                    </label>
-                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
-                        <input type="checkbox" id="chk_store_pickup_instore"
-                            style="width: 18px; height: 18px; accent-color: var(--color-primary);">
-                        Enable Store Pickup - Pay In-Store
-                    </label>
-                </div>
-
-                <div style="text-align: right; margin-top: 2rem;">
-                    <button type="button" class="btn" onclick="saveCheckoutConfig()">Save Checkout Settings</button>
-                </div>
-            </div>
-
-            <!-- Gift Settings -->
+            </details>
+            <details class="admin-disclosure">
+                <summary>Loyalty rewards</summary>
             <div
                 style="background: #FFF; padding: 2.5rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.03); box-shadow: 0 4px 10px rgba(0,0,0,0.01); width: 100%;">
                 <p style="color: var(--color-text-light); margin-bottom: 2rem; font-size: 0.95rem; line-height: 1.5;">
@@ -1312,14 +1337,14 @@
                         <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem;">
                             <div style="flex: 1;">
                                 <label
-                                    style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--color-text-light);">Tier
+                                    style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--color-text-light);" for="t_name">Tier
                                     Label / Name</label>
                                 <input type="text" id="t_name" placeholder="e.g. Platinum Tier" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #eee; border-radius: 8px;">
                             </div>
                             <div style="flex: 1;">
                                 <label
-                                    style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--color-text-light);">Spend
+                                    style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--color-text-light);" for="t_threshold">Spend
                                     Threshold (₹)</label>
                                 <input type="number" id="t_threshold" placeholder="e.g. 15000" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #eee; border-radius: 8px;">
@@ -1328,7 +1353,7 @@
 
                         <div style="margin-bottom: 1.5rem;">
                             <label
-                                style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--color-text-light);">Reward
+                                style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--color-text-light);" for="t_reward_type">Reward
                                 Type</label>
                             <select id="t_reward_type"
                                 style="width: 100%; padding: 0.8rem; border: 1px solid #eee; border-radius: 8px;"
@@ -1345,7 +1370,7 @@
                             <div style="display: flex; gap: 1rem; margin-bottom: 1rem;">
                                 <div style="flex: 1;">
                                     <label
-                                        style="display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: var(--color-text-light);">Discount
+                                        style="display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: var(--color-text-light);" for="t_discount_type">Discount
                                         Type</label>
                                     <select id="t_discount_type"
                                         style="width: 100%; padding: 0.8rem; border: 1px solid #eee; border-radius: 8px; background: white;">
@@ -1355,7 +1380,7 @@
                                 </div>
                                 <div style="flex: 1;">
                                     <label
-                                        style="display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: var(--color-text-light);">Discount
+                                        style="display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: var(--color-text-light);" for="t_discount_value">Discount
                                         Value</label>
                                     <input type="number" id="t_discount_value" placeholder="e.g. 20"
                                         style="width: 100%; padding: 0.8rem; border: 1px solid #eee; border-radius: 8px; background: white;">
@@ -1389,7 +1414,7 @@
                             <h4 style="margin-bottom: 1rem; font-size: 0.95rem;">Physical Gift Configurations</h4>
                             <div>
                                 <label
-                                    style="display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: var(--color-text-light);">Physical
+                                    style="display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: var(--color-text-light);" for="t_physical_name">Physical
                                     Item Name / Description</label>
                                 <input type="text" id="t_physical_name" placeholder="e.g. Gold Plated Keychain Wallet"
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #eee; border-radius: 8px; background: white;">
@@ -1405,6 +1430,7 @@
                     </form>
                 </div>
             </div>
+            </details>
         </div>
 
         <!-- Spin & Win Tab -->
@@ -1412,11 +1438,11 @@
             <div
                 style="background: #FFF; padding: 2.5rem; border-radius: var(--border-radius-md); border: 1px solid rgba(0,0,0,0.03); box-shadow: 0 4px 10px rgba(0,0,0,0.01); max-width: 900px; margin: 0 auto;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
-                    <h3 style="font-family: var(--font-heading); font-size: 1.4rem;">Spin & Win Settings</h3>
+                    <h3 style="font-family: var(--font-heading); font-size: 1.4rem;">Reward wheel</h3>
                     <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
                         <input type="checkbox" id="sw_enabled"
                             style="width: 18px; height: 18px; accent-color: var(--color-primary);">
-                        Enable Spin & Win Feature
+                        Enable wheel
                     </label>
                 </div>
 
@@ -1428,14 +1454,14 @@
                                 signups/orders to guarantee a Free Kurthi win.</p>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">New User
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_new_user_threshold">New User
                                     Signups Threshold</label>
                                 <input type="number" id="sw_new_user_threshold" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
                             </div>
 
                             <div>
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">Orders
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_order_threshold">Orders
                                     Threshold</label>
                                 <input type="number" id="sw_order_threshold" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
@@ -1450,19 +1476,19 @@
                                 30, 20)</p>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">5% Off
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_ft_5">5% Off
                                     Weight</label>
                                 <input type="number" id="sw_ft_5" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
                             </div>
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">10% Off
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_ft_10">10% Off
                                     Weight</label>
                                 <input type="number" id="sw_ft_10" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
                             </div>
                             <div>
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">Better Luck
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_ft_fail">Better Luck
                                     Weight</label>
                                 <input type="number" id="sw_ft_fail" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
@@ -1475,19 +1501,19 @@
                                 5, 85)</p>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">5% Off
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_ret_5">5% Off
                                     Weight</label>
                                 <input type="number" id="sw_ret_5" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
                             </div>
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">10% Off
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_ret_10">10% Off
                                     Weight</label>
                                 <input type="number" id="sw_ret_10" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
                             </div>
                             <div>
-                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;">Better Luck
+                                <label style="display: block; font-size: 0.9rem; margin-bottom: 0.5rem;" for="sw_ret_fail">Better Luck
                                     Weight</label>
                                 <input type="number" id="sw_ret_fail" required
                                     style="width: 100%; padding: 0.8rem; border: 1px solid #ddd; border-radius: 6px;">
@@ -1506,10 +1532,9 @@
         <div id="tab-pickup-scanner" class="tab-content">
             <div class="scanner-card">
                 <h3 style="font-family: var(--font-heading); margin-bottom: 0.5rem; font-size: 1.4rem; color: #333;">
-                    Store Pickup Verification</h3>
+                    Find an order</h3>
                 <p style="color: var(--color-text-light); margin-bottom: 2rem; font-size: 0.9rem;">
-                    Staff confirmation flow. Enter the order reference pass ID below or verify it from a scanned invoice
-                    QR pass.
+                    Enter an order ID or scan a pickup pass to see the order and its available actions.
                 </p>
 
                 <!-- Search Input Form & Scanner -->
@@ -1630,6 +1655,8 @@
         <!-- Preorder Pickup Management Tab -->
         <!-- Preorder Pickup Tab -->
         <div id="tab-preorder" class="tab-content">
+            <details class="admin-disclosure">
+                <summary>Pickup location and collection settings</summary>
             <div class="card" style="margin-bottom: 2rem;">
                 <div
                     style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.2rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.8rem;">
@@ -1682,7 +1709,7 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Store
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_locationName">Store
                                 / Location Name *</label>
                             <input type="text" id="preorderPickup_locationName"
                                 placeholder="e.g. The Ethnic Touch Flagship Store"
@@ -1690,7 +1717,7 @@
                         </div>
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Contact
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_contactInfo">Contact
                                 Info (Phone / WhatsApp) *</label>
                             <input type="text" id="preorderPickup_contactInfo" placeholder="e.g. +91 98765 43210"
                                 style="width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px;">
@@ -1699,7 +1726,7 @@
 
                     <div style="margin-bottom: 1rem;">
                         <label
-                            style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Complete
+                            style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_address">Complete
                             Pickup Address *</label>
                         <input type="text" id="preorderPickup_address"
                             placeholder="e.g. Plot No. 12, ESCI Road, Khajaguda"
@@ -1709,19 +1736,19 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">City</label>
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_city">City</label>
                             <input type="text" id="preorderPickup_city" placeholder="Hyderabad"
                                 style="width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px;">
                         </div>
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">State</label>
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_state">State</label>
                             <input type="text" id="preorderPickup_state" placeholder="Telangana"
                                 style="width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px;">
                         </div>
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">PIN
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_zipCode">PIN
                                 Code</label>
                             <input type="text" id="preorderPickup_zipCode" placeholder="500032"
                                 style="width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px;">
@@ -1730,7 +1757,7 @@
 
                     <div style="margin-bottom: 1rem;">
                         <label
-                            style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Google
+                            style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_mapsLink">Google
                             Maps Location Link (Optional)</label>
                         <input type="url" id="preorderPickup_mapsLink" placeholder="https://maps.google.com/?q=..."
                             style="width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px;">
@@ -1739,7 +1766,7 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Estimated
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_estimatedPickupDate">Estimated
                                 Pickup-Ready Window</label>
                             <input type="text" id="preorderPickup_estimatedPickupDate"
                                 placeholder="e.g. Within 2-3 weeks / Ready by Nov 30"
@@ -1747,7 +1774,7 @@
                         </div>
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Order
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_collectionDeadline">Order
                                 Collection Deadline (Optional)</label>
                             <input type="text" id="preorderPickup_collectionDeadline"
                                 placeholder="e.g. Collect within 15 days of notification"
@@ -1758,7 +1785,7 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1.5rem;">
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Store
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_availability">Store
                                 Timings & Availability</label>
                             <input type="text" id="preorderPickup_availability"
                                 placeholder="e.g. Mon - Sat: 10:00 AM - 8:00 PM"
@@ -1766,7 +1793,7 @@
                         </div>
                         <div>
                             <label
-                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;">Pickup
+                                style="display: block; font-size: 0.82rem; font-weight: 600; color: #475569; margin-bottom: 0.3rem;" for="preorderPickup_instructions">Pickup
                                 Instructions for Customer</label>
                             <input type="text" id="preorderPickup_instructions"
                                 placeholder="e.g. Please bring order confirmation SMS / email"
@@ -1791,6 +1818,7 @@
                 </form>
             </div>
 
+            </details>
             <!-- Preorder Orders Table Card -->
             <div class="card">
                 <div
@@ -1807,27 +1835,27 @@
                             Preorders</button>
                         <button type="button" class="preorder-filter-btn" data-filter="store_pickup"
                             onclick="loadPreorderOrders('store_pickup')"
-                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">🏪
+                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">
                             Store Pickup</button>
                         <button type="button" class="preorder-filter-btn" data-filter="home_delivery"
                             onclick="loadPreorderOrders('home_delivery')"
-                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">🚚
+                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">
                             Home Delivery</button>
                         <button type="button" class="preorder-filter-btn" data-filter="awaiting_pickup"
                             onclick="loadPreorderOrders('awaiting_pickup')"
-                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">⏳
+                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">
                             Awaiting Pickup</button>
                         <button type="button" class="preorder-filter-btn" data-filter="ready_for_pickup"
                             onclick="loadPreorderOrders('ready_for_pickup')"
-                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">✅
+                            style="padding: 0.45rem 0.9rem; border-radius: 20px; font-size: 0.82rem; font-weight: 600; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">
                             Ready for Pickup</button>
                     </div>
                 </div>
 
                 <div
                     style="display: flex; gap: 0.6rem; margin-bottom: 1.2rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-                    <div style="display: flex; gap: 0.6rem; flex: 1; min-width: 280px;">
-                        <input type="text" id="preorderSearchInput"
+                    <div class="preorder-search">
+                        <input type="search" aria-label="Search preorder orders" id="preorderSearchInput"
                             placeholder="Search by Order ID, customer email or name..."
                             style="flex: 1; padding: 0.6rem 0.9rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem;"
                             onkeydown="if(event.key==='Enter') searchPreorderOrders()">
@@ -1871,22 +1899,37 @@
     </main>
 
     <!-- Product Modal -->
-    <div id="productModal" class="modal-overlay">
+    <div id="productModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="productModalTitle">
         <div class="modal-card" style="max-width: 680px; width: 92%; max-height: 92vh; overflow-y: auto;">
-            <h2 id="productModalTitle" style="margin-bottom: 0.3rem;">Add New Product</h2>
+            <header class="editor-heading">
+                <h2 id="productModalTitle" style="margin-bottom: 0.3rem;">Add New Product</h2>
+                <button type="button" class="editor-close" aria-label="Close dialog" onclick="closeModals()">&times;</button>
+            </header>
             <p style="font-size: 0.85rem; color: #888; margin-bottom: 1.5rem;">Fill in all product details including
                 sizes and extra gallery images.</p>
             <form id="productForm">
+                <details class="admin-fit-fields">
+                    <summary>Product fit and measurements</summary>
+                    <label for="p_fit_notes">Fit notes</label><textarea id="p_fit_notes" maxlength="800"></textarea>
+                    <label for="p_opacity">Lining or opacity</label><input id="p_opacity" maxlength="100">
+                    <label for="p_model_height">Model height (cm)</label><input id="p_model_height" type="number" min="100" max="230">
+                    <label for="p_model_size">Size worn by model</label><input id="p_model_size">
+                    <label for="p_measurements">Garment measurements (cm)</label>
+                    <textarea id="p_measurements" aria-describedby="p_measurement_help"></textarea>
+                    <small id="p_measurement_help">Enter one line per size in this order: size, bust, hip, length. Leave an unmeasured value blank.</small>
+                    <button type="button" class="btn-admin" id="p_fit_preview_button">Preview fit details</button>
+                    <pre id="p_fit_preview" role="status" hidden></pre>
+                </details>
                 <input type="hidden" id="p_id" value="">
 
                 <!-- Name + Category -->
                 <div style="display: flex; gap: 1rem; margin-bottom: 1.2rem;">
                     <div style="flex: 2;">
-                        <label>Product Name *</label>
+                        <label for="p_name">Product Name *</label>
                         <input type="text" id="p_name" required placeholder="e.g. Pastel Peach Anarkali">
                     </div>
                     <div style="flex: 1;">
-                        <label>Category</label>
+                        <label for="p_category">Category</label>
                         <select id="p_category">
                             <option value="Anarkali">Anarkali</option>
                             <option value="Straight Cut">Straight Cut</option>
@@ -1900,18 +1943,18 @@
 
                 <!-- Description -->
                 <div style="margin-bottom: 1.2rem;">
-                    <label>Description</label>
+                    <label for="p_desc">Description</label>
                     <textarea id="p_desc" rows="3" placeholder="Short product description..."></textarea>
                 </div>
 
                 <!-- Price + Total Stock -->
                 <div style="display: flex; gap: 1rem; margin-bottom: 1.2rem;">
                     <div style="flex: 1;">
-                        <label>Price (₹) *</label>
+                        <label for="p_price">Price (₹) *</label>
                         <input type="number" id="p_price" required min="0" placeholder="e.g. 2499">
                     </div>
                     <div style="flex: 1;">
-                        <label>Total Stock (Auto-calculated) *</label>
+                        <label for="p_stock">Total Stock (Auto-calculated) *</label>
                         <input type="number" id="p_stock" required readonly value="0"
                             style="background: #f4f4f4; color: #555; cursor: not-allowed;"
                             placeholder="Calculated from checked size stocks">
@@ -1986,12 +2029,12 @@
 
                     <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label>Collection</label>
+                            <label for="p_collection">Collection</label>
                             <input type="text" id="p_collection" placeholder="e.g. Summer Breeze"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                         </div>
                         <div>
-                            <label>SKU</label>
+                            <label for="p_sku">SKU</label>
                             <input type="text" id="p_sku" placeholder="e.g. TET-ANK-004"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                         </div>
@@ -1999,12 +2042,12 @@
 
                     <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label>Original Price (for discount % calculation)</label>
+                            <label for="p_orig_price">Original Price (for discount % calculation)</label>
                             <input type="number" id="p_orig_price" min="0" placeholder="e.g. 2999"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                         </div>
                         <div>
-                            <label>Color</label>
+                            <label for="p_color">Color</label>
                             <input type="text" id="p_color" placeholder="e.g. Mint Green"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                         </div>
@@ -2012,7 +2055,7 @@
 
                     <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label>Fabric</label>
+                            <label for="p_fabric">Fabric</label>
                             <select id="p_fabric"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                                 <option value="">Select Fabric...</option>
@@ -2027,7 +2070,7 @@
                             </select>
                         </div>
                         <div>
-                            <label>Sleeve Type</label>
+                            <label for="p_sleeve">Sleeve Type</label>
                             <select id="p_sleeve"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                                 <option value="">Select Sleeve...</option>
@@ -2041,7 +2084,7 @@
 
                     <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label>Neck Type</label>
+                            <label for="p_neck">Neck Type</label>
                             <select id="p_neck"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                                 <option value="">Select Neck...</option>
@@ -2054,7 +2097,7 @@
                             </select>
                         </div>
                         <div>
-                            <label>Pattern</label>
+                            <label for="p_pattern">Pattern</label>
                             <select id="p_pattern"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                                 <option value="">Select Pattern...</option>
@@ -2070,7 +2113,7 @@
 
                     <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label>Occasion</label>
+                            <label for="p_occasion">Occasion</label>
                             <select id="p_occasion"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                                 <option value="">Select Occasion...</option>
@@ -2084,7 +2127,7 @@
                             </select>
                         </div>
                         <div>
-                            <label>Search Tags (comma-separated)</label>
+                            <label for="p_tags">Search Tags (comma-separated)</label>
                             <input type="text" id="p_tags" placeholder="e.g. kurthi, cotton, embroidery, daily"
                                 style="width: 100%; padding: 0.7rem; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                         </div>
@@ -2128,34 +2171,37 @@
     </div>
 
     <!-- Coupon Modal -->
-    <div id="couponModal" class="modal-overlay">
+    <div id="couponModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="couponModalTitle">
         <div class="modal-card">
-            <h2>Create Coupon</h2>
+            <header class="editor-heading">
+                <h2 id="couponModalTitle">Create Coupon</h2>
+                <button type="button" class="editor-close" aria-label="Close dialog" onclick="closeModals()">&times;</button>
+            </header>
             <form id="couponForm">
                 <div>
-                    <label>Coupon Code</label>
+                    <label for="c_code">Coupon Code</label>
                     <input type="text" id="c_code" placeholder="SAVE20" required>
                 </div>
                 <div style="display: flex; gap: 1rem;">
                     <div style="flex:1">
-                        <label>Type</label>
+                        <label for="c_type">Type</label>
                         <select id="c_type">
                             <option value="percentage">Percentage (%)</option>
                             <option value="fixed">Fixed (₹)</option>
                         </select>
                     </div>
                     <div style="flex:1">
-                        <label>Value</label>
+                        <label for="c_value">Value</label>
                         <input type="number" id="c_value" required>
                     </div>
                 </div>
                 <div>
-                    <label>Min Order (₹)</label>
+                    <label for="c_min">Min Order (₹)</label>
                     <input type="number" id="c_min" value="0">
                 </div>
                 <div>
-                    <label>Usage Limit</label>
-                    <input type="number" id="c_limit" value="100">
+                    <label for="c_limit">Store-wide usage limit (0 for unlimited)</label>
+                    <input type="number" id="c_limit" min="0" step="1" value="100">
                 </div>
                 <div class="form-actions">
                     <button type="button" class="btn-secondary" onclick="closeModals()">Cancel</button>
@@ -2166,10 +2212,13 @@
     </div>
 
     <!-- User Details Modal -->
-    <div id="profileModal" class="modal-overlay">
+    <div id="profileModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
         <div class="modal-card"
             style="max-width: 800px; width: 90%; max-height: 90vh; overflow-y: auto; border-radius: 8px;">
-            <h2>User Details & History</h2>
+            <header class="editor-heading">
+                <h2 id="profileModalTitle">User Details & History</h2>
+                <button type="button" class="editor-close" aria-label="Close dialog" onclick="closeModals()">&times;</button>
+            </header>
             <div id="profileModalContent" style="margin-top: 1.5rem;">
                 <!-- Dynamically loaded profile details, address cards, order history, coupons -->
             </div>
@@ -2180,7 +2229,7 @@
     </div>
 
     <!-- Reel Modal -->
-    <div id="reelModal" class="modal-overlay">
+    <div id="reelModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="reelModalTitle">
         <div class="modal-card"
             style="max-width: 650px; width: 92%; max-height: 90vh; overflow-y: auto; border-radius: 12px; padding: 2rem;">
             <div
@@ -2188,7 +2237,7 @@
                 <h2 id="reelModalTitle"
                     style="font-family: var(--font-heading); font-size: 1.4rem; margin: 0; color: #2D2A26;">Edit Reel
                 </h2>
-                <button type="button" onclick="closeModals()"
+                <button type="button" aria-label="Close reel editor" onclick="closeModals()"
                     style="background: none; border: none; font-size: 1.4rem; cursor: pointer; color: #888;">✕</button>
             </div>
 
@@ -2198,10 +2247,10 @@
                 <!-- Reel Title -->
                 <div style="margin-bottom: 1.2rem;">
                     <label
-                        style="display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.4rem; color: #333;">
+                        style="display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.4rem; color: #333;" for="reel_title">
                         Reel Title / Headline *
                     </label>
-                    <input type="text" id="reel_title" placeholder="e.g. Our Hit Paisley Print Kurti ✨" required
+                    <input type="text" id="reel_title" placeholder="e.g. Our Hit Paisley Print Kurti " required
                         style="width: 100%; padding: 0.75rem; border: 1px solid #CCC; border-radius: 8px; box-sizing: border-box;">
                 </div>
 
@@ -2219,7 +2268,7 @@
                             <button type="button" id="btnFetchInstaThumb" onclick="fetchReelThumbnailFromInsta()"
                                 class="btn-secondary"
                                 style="padding: 0.75rem 1rem; white-space: nowrap; font-size: 0.85rem; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                                📸 Fetch Insta Thumbnail
+                                Fetch Insta Thumbnail
                             </button>
                         </div>
                         <span style="font-size: 0.75rem; color: #888;">Paste any Instagram Reel link and click Fetch to
@@ -2227,7 +2276,7 @@
                     </div>
                     <div>
                         <label
-                            style="display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.4rem; color: #333;">
+                            style="display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.4rem; color: #333;" for="reel_code">
                             Reel Code (Embed)
                         </label>
                         <input type="text" id="reel_code" placeholder="DejumS8Cwm2"
@@ -2298,7 +2347,7 @@
                 <!-- Caption / Description -->
                 <div style="margin-bottom: 1.2rem;">
                     <label
-                        style="display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.4rem; color: #333;">
+                        style="display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.4rem; color: #333;" for="reel_caption">
                         Caption / Description
                     </label>
                     <textarea id="reel_caption" rows="2"
@@ -2314,14 +2363,14 @@
                             style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: 0.88rem; font-weight: 600; margin-bottom: 0.3rem;">
                             <input type="checkbox" id="reel_is_hit"
                                 style="width: 17px; height: 17px; accent-color: #C49363;">
-                            ⭐ Hit Reel Badge
+                            Hit Reel Badge
                         </label>
-                        <span style="font-size: 0.74rem; color: #888;">Shows prominent gold ⭐ Hit Reel tag</span>
+                        <span style="font-size: 0.74rem; color: #888;">Shows prominent gold Hit Reel tag</span>
                     </div>
 
                     <div>
                         <label
-                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; color: #333;">
+                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; color: #333;" for="reel_views">
                             Badge / Views Label
                         </label>
                         <input type="text" id="reel_views" placeholder="Latest Drop (or 12.4k)"
@@ -2330,7 +2379,7 @@
 
                     <div>
                         <label
-                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; color: #333;">
+                            style="display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; color: #333;" for="reel_likes">
                             Likes Label
                         </label>
                         <input type="text" id="reel_likes" placeholder="Trending Hit (or 520)"
@@ -2380,7 +2429,7 @@
             </div>
             <span>Scan QR</span>
         </button>
-        <button class="bottom-nav-item" type="button" data-bottom-tab="products">
+        <button class="bottom-nav-item admin-only" type="button" data-bottom-tab="products">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
                 <line x1="3" y1="6" x2="21" y2="6" />
@@ -2398,10 +2447,19 @@
         </button>
     </nav>
 
+    <dialog id="adminOrderAlertsDialog" aria-labelledby="orderNotificationsTitle">
+        <h2 id="orderNotificationsTitle">Order notifications</h2>
+        <p id="adminOrderAlertsStatus" role="status"></p>
+        <form method="dialog">
+            <button class="btn-secondary" autofocus>Close</button>
+            <button id="adminOrderAlertsButton" class="btn-primary" type="button">Enable alerts</button>
+        </form>
+    </dialog>
+
     <script src="/admin/env.js"></script>
     <script src="/spotlight-compat.js"></script>
-    <script src="/admin/order-alerts.js?v=1"></script>
-    <script src="/admin/admin.js?v=20"></script>
+    <script src="/admin/order-alerts.js?v=2"></script>
+    <script src="/admin/admin.js?v=30"></script>
 </body>
 
 </html>

@@ -2,6 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Gift, MapPin, Package, Truck } from 'lucide-react';
 import CopyButton from '../components/CopyButton';
+import CouponOfferPreview from '../components/CouponOfferPreview';
+import OrderAddressCompletionForm from '../components/OrderAddressCompletionForm';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../utils/apiClient';
 import { getOptimizedImageUrl } from '../utils/imageHelper';
@@ -16,7 +18,7 @@ const historyPath = '/profile?tab=orders';
 
 const statusLabels = {
     pending: 'Awaiting payment', pending_payment: 'Payment due at pickup', paid: 'Order confirmed',
-    payment_review: 'Payment under review', dispatching: 'Preparing your shipment', dispatch_review: 'Preparing your shipment',
+    payment_review: 'Payment under review', refunded: 'Refunded', dispatching: 'Preparing your shipment', dispatch_review: 'Preparing your shipment',
     shipped: 'Shipment booked', delivered: 'Delivered', picked_up: 'Collected', dispatched_instant: 'Dispatched',
     cancelled: 'Cancelled', payment_failed: 'Payment failed', AWAITING_PICKUP: 'Preparing for pickup',
     READY_FOR_PICKUP: 'Ready for pickup', ready_for_pickup: 'Ready for pickup', COLLECTED: 'Collected',
@@ -41,7 +43,7 @@ function pickupInstructions(order) {
     return { address: order.shippingAddress, city: order.shippingCity, state: order.shippingState, zipCode: order.shippingZipCode };
 }
 
-function OrderDelivery({ order }) {
+function OrderDelivery({ order, onAddressSaved }) {
     const headingId = useId();
     const isPickup = isStorePickupOrder(order);
     const events = order.trackingEvents || [];
@@ -49,6 +51,9 @@ function OrderDelivery({ order }) {
         locationName: order.shippingName, address: order.shippingAddress, city: order.shippingCity,
         state: order.shippingState, zipCode: order.shippingZipCode, contactInfo: order.shippingPhone,
     };
+    const needsStreetAddress = !isPickup &&
+        !['cancelled', 'payment_failed', 'dispatching', 'shipped', 'delivered', 'dispatched_instant', 'refunded'].includes(order.status) &&
+        !(address.address || '').trim();
     const locality = [address.city, address.state, address.zipCode].filter(Boolean).join(', ');
     const tracking = order.trackingNumber;
     const hasWaybill = tracking && /^[a-z0-9-]{8,64}$/i.test(tracking) &&
@@ -58,12 +63,28 @@ function OrderDelivery({ order }) {
     return (
         <section className="order-detail-card" aria-labelledby={headingId}>
             <h2 id={headingId}>{isPickup ? <MapPin size={20} aria-hidden="true" /> : <Truck size={20} aria-hidden="true" />}{isPickup ? 'Store pickup' : 'Delivery'}</h2>
-            <address className="order-detail-address">
-                {address.locationName && <strong>{address.locationName}</strong>}
-                {address.address && <span>{address.address}</span>}
-                {locality && <span>{locality}</span>}
-                {address.contactInfo && <span>{address.contactInfo}</span>}
-            </address>
+            {needsStreetAddress ? (
+                <div style={{ marginBottom: '0.75rem' }}>
+                    <div className="order-detail-action-alert" role="status">
+                        <strong>Action Required: Add your street address to ship</strong>
+                        <span>Your payment for pincode {order.shippingZipCode} is confirmed. Add your full street address below to schedule courier dispatch.</span>
+                    </div>
+                    <OrderAddressCompletionForm
+                        compact
+                        order={order}
+                        title="Add Delivery Street Address"
+                        subtitle="Required before our team can dispatch your shipment."
+                        onAddressSaved={onAddressSaved}
+                    />
+                </div>
+            ) : (
+                <address className="order-detail-address">
+                    {address.locationName && <strong>{address.locationName}</strong>}
+                    {address.address && <span>{address.address}</span>}
+                    {locality && <span>{locality}</span>}
+                    {address.contactInfo && <span>{address.contactInfo}</span>}
+                </address>
+            )}
             {isPickup && address.availability && <p className="order-detail-muted">Pickup hours: {address.availability}</p>}
             {isPickup && address.estimatedPickupDate && <p className="order-detail-muted">Estimated pickup: {address.estimatedPickupDate}</p>}
             {isPickup && address.instructions && <p className="order-detail-muted">{address.instructions}</p>}
@@ -91,21 +112,34 @@ function OrderDelivery({ order }) {
     );
 }
 
-function OrderRewards({ order }) {
+function OrderRewards({ order, availableCoupons = [] }) {
     const headingId = useId();
-    if (!order.spinTicketsAwarded && !order.earnedCoupon && !order.unlockedGift) return null;
+    const hasOrderRewards = Boolean(order.couponCode || order.discountAmt > 0 || order.spinTicketsAwarded || order.earnedCoupon || order.unlockedGift);
+    if (!hasOrderRewards && availableCoupons.length === 0) return null;
     return (
         <section className="order-detail-card order-detail-rewards" aria-labelledby={headingId}>
-            <h2 id={headingId}><Gift size={20} aria-hidden="true" /> Rewards earned</h2>
+            <h2 id={headingId}><Gift size={20} aria-hidden="true" /> Coupons &amp; Rewards</h2>
+            {(order.couponCode || order.discountAmt > 0) && (
+                <p>
+                    Savings applied: <strong>{money.format(order.discountAmt || 0)}</strong>
+                    {order.couponCode ? <> with coupon <strong>{order.couponCode}</strong></> : null}
+                </p>
+            )}
             {order.spinTicketsAwarded > 0 && (
                 <p><strong>{order.spinTicketsAwarded} {order.spinTicketsAwarded === 1 ? 'spin ticket' : 'spin tickets'}</strong> earned on this order. <Link to="/spin-and-win">Visit Spin &amp; Win</Link></p>
             )}
             {order.earnedCoupon ? (
                 <div className="order-detail-waybill">
-                    <span>Coupon earned <strong>{order.earnedCoupon}</strong></span>
+                    <span>Reward coupon <strong>{order.earnedCoupon}</strong></span>
                     <CopyButton text={order.earnedCoupon} label="Copy coupon" />
                 </div>
             ) : order.unlockedGift && <p>Order reward <strong>{order.unlockedGift}</strong></p>}
+
+            <CouponOfferPreview
+                offers={availableCoupons}
+                heading="Available for your next order"
+                compact
+            />
         </section>
     );
 }
@@ -115,6 +149,7 @@ export default function OrderDetails() {
     const { authUser, authLoading } = useAuth();
     const requestKey = authUser && `${authUser.uid}:${orderId}`;
     const [result, setResult] = useState(null);
+    const [availableCoupons, setAvailableCoupons] = useState([]);
     const [attempt, setAttempt] = useState(0);
     const current = !authLoading && requestKey && result?.key === requestKey ? result : null;
 
@@ -139,13 +174,24 @@ export default function OrderDetails() {
         return () => { active = false; clearTimeout(timer); };
     }, [authLoading, orderId, requestKey, attempt]);
 
+    useEffect(() => {
+        if (authLoading || !authUser?.emailVerified) return;
+        let active = true;
+        apiClient.get('/api/coupons/user', { cache: 'no-store' })
+            .then(data => {
+                if (active && Array.isArray(data)) setAvailableCoupons(data);
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, [authLoading, authUser]);
+
     const retry = () => { setResult(null); setAttempt(value => value + 1); };
 
     const order = current?.order;
     const orderDate = order && formatOrderDate(order.createdAt, shortDate);
     return (
         <main className="order-details-page">
-            <Link className="order-details-back" to={historyPath}><ArrowLeft size={16} aria-hidden="true" /> Order history</Link>
+            <Link className="site-back-link order-details-back" to={historyPath}><ArrowLeft size={16} aria-hidden="true" /> Order history</Link>
             {!order ? (
                 <section className="order-detail-card" aria-labelledby="order-details-heading">
                     <h1 id="order-details-heading">Order details</h1>
@@ -174,12 +220,28 @@ export default function OrderDetails() {
                                         const name = item.productName || 'Product';
                                         const slug = createProductSlug(name);
                                         const href = item.productId && `/product/${encodeURIComponent(item.productId)}${slug ? `/${slug}` : ''}`;
+                                        const imgNode = (
+                                            <img
+                                                src={getOptimizedImageUrl(item.imageUrl || '/navbar-logo.png')}
+                                                alt={name}
+                                                loading="lazy"
+                                            />
+                                        );
                                         return (
                                             <li key={`${item.productId}:${item.size}:${index}`}>
-                                                {item.imageUrl && <img src={getOptimizedImageUrl(item.imageUrl)} alt="" loading="lazy" />}
+                                                {href ? <Link to={href} aria-label={`View ${name}`}>{imgNode}</Link> : imgNode}
                                                 <div>
                                                     {href ? <Link to={href}>{name}</Link> : <strong>{name}</strong>}
-                                                    <p className="order-detail-muted">{item.size && `Size ${item.size} · `}Qty {item.quantity}</p>
+                                                    <p className="order-detail-muted">
+                                                        {(item.isPreorder || order.isPreorder) && 'Preorder · '}
+                                                        {item.size && `Size ${item.size} · `}
+                                                        Qty {item.quantity} &middot; {money.format(item.priceAtQty)} each
+                                                    </p>
+                                                    {href && (
+                                                        <p className="order-detail-buy-again">
+                                                            <Link to={href}>View / Buy Again</Link>
+                                                        </p>
+                                                    )}
                                                 </div>
                                                 <strong>{money.format(item.priceAtQty * item.quantity)}</strong>
                                             </li>
@@ -193,8 +255,11 @@ export default function OrderDetails() {
                             </dl>
                         </section>
                         <div className="order-detail-side">
-                            <OrderDelivery order={order} />
-                            <OrderRewards order={order} />
+                            <OrderDelivery
+                                order={order}
+                                onAddressSaved={(updatedOrder) => setResult({ key: requestKey, order: updatedOrder })}
+                            />
+                            <OrderRewards order={order} availableCoupons={availableCoupons} />
                         </div>
                     </div>
                 </>

@@ -38,7 +38,7 @@ func (m *mockOrderRepoForService) CancelPendingOrder(orderID string) error {
 	return nil
 }
 
-func (m *mockOrderRepoForService) GetAllOrders(email string) ([]models.Order, error) {
+func (m *mockOrderRepoForService) GetAllOrders(scope models.OrderListScope) ([]models.Order, error) {
 	return nil, nil
 }
 

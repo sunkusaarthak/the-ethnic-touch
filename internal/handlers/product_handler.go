@@ -4,7 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"ethnictouch/internal/middleware"
 	"fmt"
+	_ "golang.org/x/image/webp"
+	"image"
+	_ "image/gif"
 	"io"
 	"net/http"
 	"os"
@@ -18,16 +23,22 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"ethnictouch/internal/models"
+	"ethnictouch/internal/repository"
 	service "ethnictouch/internal/service"
 	"ethnictouch/internal/utils"
 )
 
 type ProductHandler struct {
-	svc service.ProductService
+	svc        service.ProductService
+	reviewSpin *repository.ReviewSpinStore
 }
 
 func NewProductHandler(svc service.ProductService) *ProductHandler {
 	return &ProductHandler{svc: svc}
+}
+
+func (h *ProductHandler) SetReviewSpinStore(store repository.ReviewSpinStore) {
+	h.reviewSpin = &store
 }
 
 func (h *ProductHandler) HandleProducts(w http.ResponseWriter, r *http.Request) {
@@ -128,12 +139,12 @@ func (h *ProductHandler) HandleProductByID(w http.ResponseWriter, r *http.Reques
 
 	if r.Method == http.MethodGet {
 		product, err := h.svc.GetProductByID(productID)
+		if errors.Is(err, repository.ErrProductNotFound) || (err == nil && product == nil) {
+			http.Error(w, "Product not found", http.StatusNotFound)
+			return
+		}
 		if err != nil {
-			if err.Error() == "product not found" {
-				http.Error(w, "Product not found", http.StatusNotFound)
-			} else {
-				http.Error(w, utils.FormatError(err), http.StatusInternalServerError)
-			}
+			http.Error(w, utils.FormatError(err), http.StatusInternalServerError)
 			return
 		}
 
@@ -148,6 +159,12 @@ func (h *ProductHandler) HandleProductByID(w http.ResponseWriter, r *http.Reques
 		// Actually, let's keep the router simple and just let it pass here.
 		// In app.go we will wrap the DELETE method inside the router with adminOnly.
 		if err := h.svc.DeleteProduct(productID); err != nil {
+			if errors.Is(err, repository.ErrProductHasOrders) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
 			http.Error(w, utils.FormatError(err), http.StatusInternalServerError)
 			return
 		}
@@ -163,17 +180,21 @@ func (h *ProductHandler) HandleProductByID(w http.ResponseWriter, r *http.Reques
 
 func (h *ProductHandler) HandleProductReviews(w http.ResponseWriter, r *http.Request) {
 	type publicReview struct {
-		ID        int    `json:"id"`
-		ProductID string `json:"productId"`
-		UserName  string `json:"userName"`
-		Rating    int    `json:"rating"`
-		Comment   string `json:"comment"`
-		CreatedAt string `json:"createdAt"`
+		ID               int    `json:"id"`
+		ProductID        string `json:"productId"`
+		UserName         string `json:"userName"`
+		Rating           int    `json:"rating"`
+		Comment          string `json:"comment"`
+		CreatedAt        string `json:"createdAt"`
+		Fit              string `json:"fit,omitempty"`
+		VerifiedPurchase bool   `json:"verifiedPurchase,omitempty"`
+		SpinAwarded      bool   `json:"spinAwarded,omitempty"`
+		AvailableSpins   int    `json:"availableSpins,omitempty"`
 	}
 	presentReview := func(review models.ProductReview) publicReview {
 		return publicReview{
 			ID: review.ID, ProductID: review.ProductID, UserName: review.UserName,
-			Rating: review.Rating, Comment: review.Comment, CreatedAt: review.CreatedAt,
+			Rating: review.Rating, Comment: review.Comment, CreatedAt: review.CreatedAt, Fit: review.Fit, VerifiedPurchase: review.VerifiedPurchase,
 		}
 	}
 	// Route is expected to be /api/products/{id}/reviews
@@ -201,10 +222,40 @@ func (h *ProductHandler) HandleProductReviews(w http.ResponseWriter, r *http.Req
 		}
 		json.NewEncoder(w).Encode(publicReviews)
 	} else if r.Method == http.MethodPost {
+		identity := middleware.CustomerFromContext(r.Context())
+		if identity.UID == "" || !identity.EmailVerified || identity.Email == "" {
+			http.Error(w, "Verify your email before posting a review", http.StatusForbidden)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 		var rev models.ProductReview
 		if err := json.NewDecoder(r.Body).Decode(&rev); err != nil {
 			http.Error(w, "Invalid review payload", http.StatusBadRequest)
 			return
+		}
+		rev.Comment = strings.TrimSpace(rev.Comment)
+		if len([]rune(rev.Comment)) > 1000 {
+			http.Error(w, "Review must be at most 1000 characters", http.StatusBadRequest)
+			return
+		}
+		if rev.Rating < 1 || rev.Rating > 5 {
+			http.Error(w, "Rating must be between 1 and 5", http.StatusBadRequest)
+			return
+		}
+		switch rev.Fit {
+		case "", "small", "true", "large":
+		default:
+			http.Error(w, "Invalid fit feedback", http.StatusBadRequest)
+			return
+		}
+		rev.ReviewerUID = identity.UID
+		rev.UserEmail = identity.Email
+		rev.UserName = identity.DisplayName
+		if rev.UserName == "" {
+			rev.UserName = "Verified shopper"
+		}
+		if name := []rune(rev.UserName); len(name) > 80 {
+			rev.UserName = string(name[:80])
 		}
 		rev.ProductID = productID
 
@@ -213,9 +264,19 @@ func (h *ProductHandler) HandleProductReviews(w http.ResponseWriter, r *http.Req
 			return
 		}
 
+		resp := presentReview(rev)
+		if h.reviewSpin != nil {
+			if awarded, spins, err := h.reviewSpin.TryClaimPendingSpinForProduct(
+				r.Context(), identity.UID, identity.Email, rev.UserName, productID, rev.ID,
+			); err == nil && awarded {
+				resp.SpinAwarded = true
+				resp.AvailableSpins = spins
+			}
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(presentReview(rev))
+		json.NewEncoder(w).Encode(resp)
 	} else {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -227,12 +288,14 @@ func (h *ProductHandler) HandleAdminUpload(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
 		http.Error(w, "File size too large or invalid form", http.StatusBadRequest)
 		return
 	}
 
-	file, header, err := r.FormFile("file")
+	defer r.MultipartForm.RemoveAll()
+	file, _, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "Failed to read file from request", http.StatusBadRequest)
 		return
@@ -246,26 +309,19 @@ func (h *ProductHandler) HandleAdminUpload(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ext := filepath.Ext(header.Filename)
-	if ext == "" {
-		ext = ".jpg"
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(fileBytes))
+	extensions := map[string]string{"jpeg": ".jpg", "png": ".png", "webp": ".webp", "gif": ".gif"}
+	ext, supported := extensions[format]
+	if err != nil || !supported || !validProductImageSize(cfg) {
+		http.Error(w, "Upload a JPEG, PNG, WebP or GIF image within the size limits", http.StatusUnsupportedMediaType)
+		return
+	}
+	if _, _, err := image.Decode(bytes.NewReader(fileBytes)); err != nil {
+		http.Error(w, "Invalid image", http.StatusUnsupportedMediaType)
+		return
 	}
 	newFileName := fmt.Sprintf("upload_%d%s", time.Now().UnixNano(), ext)
-
-	// Detect content type from extension
-	contentType := header.Header.Get("Content-Type")
-	if contentType == "" {
-		switch strings.ToLower(ext) {
-		case ".png":
-			contentType = "image/png"
-		case ".webp":
-			contentType = "image/webp"
-		case ".gif":
-			contentType = "image/gif"
-		default:
-			contentType = "image/jpeg"
-		}
-	}
+	contentType := "image/" + format
 
 	// Attempt to upload to Cloudflare R2
 	secureURL, err := uploadToR2(fileBytes, newFileName, contentType)

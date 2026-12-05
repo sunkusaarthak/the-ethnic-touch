@@ -18,6 +18,7 @@ type CustomerIdentity struct {
 	UID           string
 	Email         string
 	EmailVerified bool
+	DisplayName   string
 }
 
 func CustomerFromContext(ctx context.Context) CustomerIdentity {
@@ -58,6 +59,7 @@ func CustomerAuthMiddleware(next http.Handler) http.Handler {
 				Email         string `json:"email"`
 				EmailVerified bool   `json:"emailVerified"`
 				Disabled      bool   `json:"disabled"`
+				DisplayName   string `json:"displayName"`
 			} `json:"users"`
 		}
 		if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil ||
@@ -66,8 +68,19 @@ func CustomerAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		user := result.Users[0]
-		identity := CustomerIdentity{UID: user.ID, Email: strings.TrimSpace(user.Email), EmailVerified: user.EmailVerified}
+		identity := CustomerIdentity{UID: user.ID, Email: strings.TrimSpace(user.Email), EmailVerified: user.EmailVerified, DisplayName: strings.TrimSpace(user.DisplayName)}
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), customerIdentityKey, identity)))
+	})
+}
+
+func OptionalCustomerAuth(next http.Handler) http.Handler {
+	authenticated := CustomerAuthMiddleware(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		authenticated.ServeHTTP(w, r)
 	})
 }

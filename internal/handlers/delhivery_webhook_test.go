@@ -38,7 +38,7 @@ func (m *mockOrderRepoForWebhook) GetOrder(orderID string) (*models.Order, error
 func (m *mockOrderRepoForWebhook) GetOrderByRazorpayID(razorpayOrderID string) (*models.Order, error) {
 	return nil, nil
 }
-func (m *mockOrderRepoForWebhook) GetAllOrders(email string) ([]models.Order, error) { return nil, nil }
+func (m *mockOrderRepoForWebhook) GetAllOrders(scope models.OrderListScope) ([]models.Order, error) { return nil, nil }
 func (m *mockOrderRepoForWebhook) GetAdminOrders(orderID string) ([]models.Order, error) {
 	return nil, nil
 }
@@ -112,7 +112,7 @@ func TestDelhiveryWebhook_SecurityAndStateTransitions(t *testing.T) {
 	}
 
 	orderSvc := service.NewOrderService(mockRepo, nil, nil, nil, delhiverySvc)
-	handler := NewOrderHandler(orderSvc, nil, nil, delhiverySvc, nil)
+	handler := NewOrderHandler(orderSvc, nil, delhiverySvc, nil)
 
 	// 1. Missing or unconfigured secret / missing signature rejection
 	t.Run("Rejects missing or invalid signature", func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestDelhiveryScanPushRecordsMatchingWaybill(t *testing.T) {
 	order := &models.Order{ID: "ORD_TRACKING", Status: "shipped", CheckoutType: "delivery", TrackingNumber: "12345678901"}
 	repo := &mockOrderRepoForWebhook{orders: map[string]*models.Order{order.ID: order}}
 	carrier := service.NewDelhiveryService(secret, "", "mock")
-	handler := NewOrderHandler(service.NewOrderService(repo, nil, nil, nil, carrier), nil, nil, carrier, nil)
+	handler := NewOrderHandler(service.NewOrderService(repo, nil, nil, nil, carrier), nil, carrier, nil)
 
 	post := func(waybill, token string) *httptest.ResponseRecorder {
 		t.Helper()

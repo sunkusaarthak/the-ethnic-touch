@@ -1,19 +1,24 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, BrowserRouter } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import Cart from './Cart';
+import CouponOfferPreview from '../components/CouponOfferPreview';
 import ImageWithSkeleton from '../components/ImageWithSkeleton';
 import { getOptimizedImageUrl } from '../utils/imageHelper';
 import { API_BASE_URL } from '../data/config';
+import { fetchWithAuth } from '../utils/apiClient';
 import SizeSelectionModal from '../components/SizeSelectionModal';
-import SizeGuide from '../components/SizeGuide';
+import ProductBuyingGuide, { ProductDeliverySection } from '../components/ProductBuyingGuide';
+import ShoppingAlert from '../components/ShoppingAlert';
 import ZoomableImage from '../components/ZoomableImage';
 import useSEO from '../utils/useSEO';
 import { createProductSlug } from '../utils/slugHelper';
-import { saleProduct, useSale } from '../context/SaleContext';
+import { productDiscountPercent, saleProduct, useSale } from '../context/SaleContext';
 
-const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, authUser }) => {
+const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, authUser, onReviewPosted }) => {
     const { id } = useParams();
+    const requestedSize = new URLSearchParams(useLocation().search).get('size');
     const navigate = useNavigate();
     const globalProduct = products.find(p => p.id === id);
     
@@ -27,7 +32,7 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
     useSEO({
         title: product ? `${product.name} | The Ethnic Touch` : 'Jaipur Kurti | The Ethnic Touch',
         description: product 
-            ? `Buy ${product.name} crafted in pure Jaipur ${product.fabric || 'cotton'}. ₹${product.price}. Available in sizes ${(product.sizes || []).join(', ')}. Free delivery & easy dispatch.`
+            ? `Buy ${product.name} crafted in pure Jaipur ${product.fabric || 'cotton'}. ₹${product.price}. Available in sizes ${(product.sizes || []).join(', ')}. Check delivery options before checkout.`
             : 'Shop authentic handcrafted pure cotton Jaipur kurtis at The Ethnic Touch.',
         canonicalUrl: product 
             ? `https://www.theethnictouch.com/product/${product.id}/${createProductSlug(product.name)}`
@@ -67,23 +72,48 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
         return () => controller.abort();
     }, [id, globalProduct]);
 
-    const hasSizes = product?.sizes && product.sizes.length > 0;
-    const isOutOfStock = hasSizes ? !product.sizes.some(sz => (product.sizesStock && product.sizesStock[sz] !== undefined ? product.sizesStock[sz] : -1) !== 0) : false;
+    const variantStock = product?.sizesStock || {};
+    const hasVariantStock = Object.keys(variantStock).length > 0;
+    const isOutOfStock = product && !product.isPreorder && (!(product.stock > 0) ||
+        (hasVariantStock && !(product.sizes || []).some(size => variantStock[size] > 0)));
 
     const [activeImage, setActiveImage] = useState(0);
     const [selectedSize, setSelectedSize] = useState('');
     const [quantity, setQuantity] = useState(1);
     const [reviews, setReviews] = useState([]);
+    const [reviewFit, setReviewFit] = useState('');
     
     const [rating, setRating] = useState(5);
     const [comment, setComment] = useState('');
     const [showSizeModal, setShowSizeModal] = useState(false);
     const [modalSelectedSize, setModalSelectedSize] = useState('');
     const [reviewFormError, setReviewFormError] = useState('');
+    const [reviewSuccessMsg, setReviewSuccessMsg] = useState('');
     const [reviewLoading, setReviewLoading] = useState(false);
+    const [availableOffers, setAvailableOffers] = useState([]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const loadOffers = async () => {
+            try {
+                const res = authUser
+                    ? await fetchWithAuth('/api/coupons/offers', { signal: controller.signal, cache: 'no-store' })
+                    : await fetch(`${API_BASE_URL}/api/coupons/offers`, { signal: controller.signal, cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!controller.signal.aborted && Array.isArray(data)) {
+                    setAvailableOffers(data);
+                }
+            } catch (_) {
+                // Ignore transient offer fetch errors on product details.
+            }
+        };
+        loadOffers();
+        return () => controller.abort();
+    }, [authUser?.uid]);
 
     // Collapsible Accordion Tabs state
-    const [openTabs, setOpenTabs] = useState({ specs: true, shipping: false, sizeGuide: false });
+    const [openTabs, setOpenTabs] = useState({ specs: true, shipping: false });
     const carouselRef = useRef(null);
     
     const toggleTab = (tabKey) => {
@@ -92,12 +122,12 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
 
     useEffect(() => {
         if (product && product.sizes && product.sizes.length > 0) {
-            // Don't select a default size automatically
-            setSelectedSize('');
+            setSelectedSize(product.sizes.includes(requestedSize) && (product.isPreorder ||
+                (product.stock > 0 && (!Object.keys(product.sizesStock || {}).length || product.sizesStock[requestedSize] > 0))) ? requestedSize : '');
             setActiveImage(0); // reset image index on product change
             setQuantity(1); // reset quantity on product change
         }
-    }, [product]);
+    }, [product, requestedSize]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -113,7 +143,6 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                     }
                 });
         }
-        return () => controller.abort();
         return () => controller.abort();
     }, [product]);
 
@@ -173,25 +202,6 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
         }
         return JSON.stringify(schema);
     }, [product, reviews, avgRating, galleryImages]);
-
-    const [shareBlob, setShareBlob] = useState(null);
-
-    useEffect(() => {
-        if (product) {
-            const fetchShareImage = async () => {
-                try {
-                    // Adding a timestamp cache-buster to ensure the browser always gets the latest generated banner
-                    const ogImageUrl = `${API_BASE_URL}/api/og-image/${product.id}.jpg?v=${new Date().getTime()}`;
-                    const response = await fetch(ogImageUrl, { cache: 'no-store' });
-                    const blob = await response.blob();
-                    setShareBlob(blob);
-                } catch (err) {
-                    console.error("Failed to prefetch share image", err);
-                }
-            };
-            fetchShareImage();
-        }
-    }, [product]);
 
     const breadcrumbJSON = useMemo(() => {
         if (!product) return null;
@@ -283,56 +293,22 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
     };
 
     const handleShare = async () => {
-        try {
-            let filesArray = [];
+        const brandedStore = ['theethnictouch.com', 'www.theethnictouch.com'].includes(window.location.hostname);
+        const base = brandedStore ? '' : API_BASE_URL;
+        const url = new URL(`${base}/api/share/product/${encodeURIComponent(product.id)}`, window.location.origin).href;
+        if (navigator.share) {
             try {
-                let blob = shareBlob;
-                if (!blob) {
-                    // If the user clicked share before the background prefetch finished, fetch it now!
-                    const ogImageUrl = `${API_BASE_URL}/api/og-image/${product.id}.jpg?v=${new Date().getTime()}`;
-                    const response = await fetch(ogImageUrl);
-                    blob = await response.blob();
-                }
-                
-                const file = new File([blob], 'product-preview.jpg', { type: blob.type || 'image/jpeg' });
-                filesArray.push(file);
-            } catch (imgErr) {
-                console.error("Could not fetch image for share:", imgErr);
+                await navigator.share({ title: product.name, text: 'Shop on The Ethnic Touch', url });
+                return;
+            } catch (error) {
+                if (error.name === 'AbortError') return;
             }
-
-            const shareUrl = new URL(window.location.href);
-            shareUrl.searchParams.set('utm_source', 'user_share');
-            shareUrl.searchParams.set('utm_medium', 'social');
-            shareUrl.searchParams.set('utm_campaign', 'product_share');
-
-            const shareData = {
-                title: `${product.name} | The Ethnic Touch`,
-                text: product.description,
-                url: shareUrl.toString(),
-            };
-            
-            const shareDataWithFiles = { ...shareData, files: filesArray };
-
-            if (navigator.share) {
-                if (navigator.canShare && navigator.canShare(shareDataWithFiles)) {
-                    await navigator.share(shareDataWithFiles);
-                } else {
-                    await navigator.share(shareData);
-                }
-            } else {
-                throw new Error("Web Share API not supported");
-            }
-        } catch (err) {
-            console.error("Error sharing:", err);
-            // Fallback to clipboard if user didn't explicitly abort the share
-            if (err.name !== 'AbortError') {
-                try {
-                    await navigator.clipboard.writeText(window.location.href);
-                    alert("Link copied to clipboard!");
-                } catch (clipboardErr) {
-                    console.error("Clipboard copy failed:", clipboardErr);
-                }
-            }
+        }
+        try {
+            await navigator.clipboard.writeText(url);
+            window.alert('Product link copied.');
+        } catch {
+            window.prompt('Copy this product link', url);
         }
     };
 
@@ -356,22 +332,21 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
     const submitReview = async (e) => {
         e.preventDefault();
         setReviewFormError('');
+        setReviewSuccessMsg('');
         const trimmedComment = comment.trim();
-        if (!trimmedComment) {
-            setReviewFormError('Please write a comment.');
+
+        if (!authUser || !authUser.emailVerified) {
+            setReviewFormError('Sign in with a verified email to post a review.');
             return;
         }
-
         setReviewLoading(true);
-        const name = authUser?.displayName || authUser?.email?.split('@')[0] || "Guest Reviewer";
-        const email = authUser?.email || "guest@ethnictouch.com";
         const cleanComment = trimmedComment.replace(/<[^>]*>?/gm, '').slice(0, 1000);
 
         try {
             const res = await fetch(`${API_BASE_URL}/api/products/${product.id}/reviews`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userName: name, userEmail: email, rating: parseInt(rating), comment: cleanComment })
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await authUser.getIdToken()}` },
+                body: JSON.stringify({ rating: parseInt(rating, 10), comment: cleanComment, fit: reviewFit })
             });
 
             if (!res.ok) throw new Error("Failed to post review");
@@ -379,7 +354,14 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
             const newReview = await res.json();
             setReviews(prev => [newReview, ...prev]);
             setComment('');
+            setReviewFit('');
             setRating(5);
+            if (newReview.spinAwarded) {
+                setReviewSuccessMsg('Thank you! +1 Free Spin was added to your account.');
+                onReviewPosted?.();
+            } else {
+                setReviewSuccessMsg('Thank you for your feedback!');
+            }
         } catch (err) {
             setReviewFormError('Could not post your review. Please try again.');
         } finally {
@@ -403,7 +385,9 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
             </Helmet>
             {schemaJSON && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: schemaJSON }} />}
             {breadcrumbJSON && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJSON }} />}
-            <a href="#" onClick={handleBack} className="product-details-back-link" style={{display:'inline-block', marginBottom:'1.5rem', color:'var(--color-text-light)', textDecoration:'none', transition:'color 0.2s'}}>&larr; Back to Collection</a>
+            <a href="#" onClick={handleBack} className="site-back-link product-details-back-link">
+                <ArrowLeft size={16} aria-hidden="true" /> Back to Collection
+            </a>
             
             <div className="desktop-split-layout product-details-layout" style={{gap: '3rem', alignItems: 'flex-start'}}>
                 
@@ -455,7 +439,10 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                             {galleryImages.map((imgUrl, idx) => (
                                 <div key={idx} id={`gallery-slide-${idx}`} className="gallery-carousel-slide">
                                     <ZoomableImage 
-                                        src={optimizeCloudinaryUrl(imgUrl, 1200)} 
+                                        src={optimizeCloudinaryUrl(imgUrl, 1200)}
+                                        zoomSrc={optimizeCloudinaryUrl(imgUrl, 2000)}
+                                        slides={galleryImages.map(u => optimizeCloudinaryUrl(u, 2000))}
+                                        initialIndex={idx}
                                         alt={`${product.name} - Premium Jaipuri Quality View ${idx + 1}`} 
                                         className="gallery-slide-img" 
                                         style={{ height: '100%' }}
@@ -508,11 +495,29 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                         )}
                     </div>
 
-                    <div style={{fontSize: '1.8rem', fontWeight: '600', marginBottom: '1.5rem', color: 'var(--color-primary)'}}>
-                        ₹{product.price.toLocaleString('en-IN')} {product.originalPrice > product.price && (
-                            <del style={{fontSize: '0.9rem', color: '#888'}}>₹{product.originalPrice.toLocaleString('en-IN')}</del>
-                        )} <span style={{fontSize: '0.8rem', color: '#888', fontWeight: '400'}}>(Inclusive of all taxes)</span>
-                    </div>
+                    {(() => {
+                        const discountPercent = productDiscountPercent(product);
+                        return (
+                            <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '10px', marginBottom: '1.5rem' }}>
+                                <span style={{ fontSize: '1.8rem', fontWeight: '700', color: '#6E4221' }}>
+                                    ₹{Number(product.price).toLocaleString('en-IN')}
+                                </span>
+                                {discountPercent > 0 && (
+                                    <>
+                                        <del style={{ fontSize: '1rem', color: '#6B6661' }}>
+                                            ₹{Number(product.originalPrice).toLocaleString('en-IN')}
+                                        </del>
+                                        <span className="product-discount-tag" style={{ fontSize: '0.78rem', padding: '3px 9px' }}>
+                                            {discountPercent}% OFF
+                                        </span>
+                                    </>
+                                )}
+                                <span style={{ fontSize: '0.8rem', color: '#5C5854', fontWeight: '400' }}>
+                                    (Inclusive of all taxes)
+                                </span>
+                            </div>
+                        );
+                    })()}
                     
                     {/* Size Selector */}
                     {product.sizes && product.sizes.length > 0 && (
@@ -534,7 +539,7 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                             <div style={{display: 'flex', gap: '0.6rem', flexWrap: 'wrap'}}>
                                 {product.sizes.map((size) => {
                                     const stockQty = (product.sizesStock && product.sizesStock[size] !== undefined) ? product.sizesStock[size] : -1;
-                                    const isDisabled = stockQty === 0;
+                                    const isDisabled = !product.isPreorder && (isOutOfStock || (hasVariantStock && !(stockQty > 0)));
                                     return (
                                         <button 
                                             key={size}
@@ -597,6 +602,8 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                             )}
                         </div>
                     </div>
+
+                    <CouponOfferPreview offers={availableOffers} />
 
                     <div className="desktop-only-cta" style={{ display: 'flex', gap: '0.8rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
                         {product && product.isPreorder && (
@@ -675,14 +682,27 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                         </button>
                     </div>
 
+                    {(() => {
+                        const soldOutSizes = (product.sizes || []).filter(size =>
+                            Object.keys(product.sizesStock || {}).length ? !(Number(product.sizesStock[size]) > 0) : !(Number(product.stock) > 0)
+                        );
+                        return !product.isPreorder && soldOutSizes.length > 0 ? (
+                            <ShoppingAlert authUser={authUser} productId={product.id} sizes={soldOutSizes} />
+                        ) : null;
+                    })()}
+
                     {/* Moved Description Below Buttons */}
                     <div style={{ paddingTop: '1.5rem', borderTop: '1px solid #f0f0f0', marginBottom: '1.5rem' }}>
                         <h4 style={{ margin: '0 0 1rem', fontSize: '1.05rem', fontWeight: '600', color: '#333' }}>Product Details</h4>
                         <p style={{fontSize: '0.95rem', margin: 0, lineHeight: '1.7', color: '#555'}}>{product.description}</p>
                     </div>
 
+                    <ProductDeliverySection key={`${product.id}-delivery`} product={product} quantity={quantity} />
+
                     {/* Premium Specifications Accordion Section */}
                     <div className="spec-accordion">
+                        <ProductBuyingGuide key={product.id} product={product} />
+
                         <div className="acc-item">
                             <button className="acc-header" onClick={() => toggleTab('specs')}>
                                 <span>Fabric & Composition</span>
@@ -694,30 +714,6 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                                 </div>
                             </div>
                         </div>
-
-                        <div className="acc-item">
-                            <button className="acc-header" onClick={() => toggleTab('shipping')}>
-                                <span>Shipping & Return policy</span>
-                                <span className={`acc-icon ${openTabs.shipping ? 'open' : ''}`}>▼</span>
-                            </button>
-                            <div className="acc-content" style={{ maxHeight: openTabs.shipping ? '200px' : '0' }}>
-                                <div className="acc-content-inner">
-                                    Dispatched within 24 to 48 hours for swift local delivery. Delivery timelines scale from 3 to 7 working days. Free standard domestic returns are honored within 7 days from placement if tags are kept intact.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="acc-item">
-                            <button className="acc-header" onClick={() => toggleTab('sizeGuide')}>
-                                <span>Sizing & Fit guide</span>
-                                <span className={`acc-icon ${openTabs.sizeGuide ? 'open' : ''}`}>▼</span>
-                            </button>
-                            <div className="acc-content" style={{ maxHeight: openTabs.sizeGuide ? '1500px' : '0' }}>
-                                <div className="acc-content-inner">
-                                    <SizeGuide />
-                                </div>
-                            </div>
-                        </div>
                     </div>
 
                 </div>
@@ -726,8 +722,8 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
             {/* Recommended Products Carousel Section */}
             {recommendedList.length > 0 && (
                 <div className="recommended-section">
-                    <h2 style={{fontFamily: 'var(--font-title)', fontSize: '2.2rem', marginBottom: '0.5rem', textAlign: 'center'}}>You May Also Like</h2>
-                    <p style={{color: 'var(--color-text-light)', textAlign: 'center', marginBottom: '2.5rem', fontSize: '1rem'}}>Complete your look with our top pastel pairings.</p>
+                    <h2 style={{fontFamily: 'var(--font-title)', fontSize: '2rem', marginBottom: '0.35rem', textAlign: 'center'}}>You May Also Like</h2>
+                    <p style={{color: 'var(--color-text-light)', textAlign: 'center', marginBottom: '1.25rem', fontSize: '0.95rem'}}>Complete your look with our top pastel pairings.</p>
                     <div className="recommendations-grid">
                         {recommendedList.map(item => (
                             <Link to={`/product/${item.id}/${item.name ? item.name.toLowerCase().replace(/[\s\/]+/g, '-') : ''}`} key={item.id} className="recommended-card" onClick={() => window.scrollTo(0, 0)}>
@@ -752,42 +748,48 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
             )}
 
             {/* Customer Reviews Section */}
-            <div id="customer-reviews-section" style={{marginTop: '3.5rem', borderTop: '1px solid #eee', paddingTop: '2.5rem'}}>
+            <div id="customer-reviews-section" style={{marginTop: '2rem', borderTop: '1px solid #eee', paddingTop: '1.75rem'}}>
                 <div style={{display: 'flex', flexWrap: 'wrap', gap: '2rem', alignItems: 'flex-start'}}>
                     
                     <div style={{flex: '1 1 280px', minWidth: 0, width: '100%'}}>
-                        <h2 style={{fontFamily: 'var(--font-title)', fontSize: '1.75rem', marginBottom: '1.2rem'}}>Customer Reviews</h2>
+                        <h2 style={{fontFamily: 'var(--font-title)', fontSize: '1.75rem', marginBottom: '1rem'}}>Customer Reviews</h2>
                         {reviews.length === 0 ? (
                             <p style={{color: '#888'}}>Be the first to review this product!</p>
                         ) : (
-                            <div style={{display: 'flex', flexDirection: 'column', gap: '1.2rem'}}>
+                            <div style={{display: 'flex', flexDirection: 'column', gap: '1rem'}}>
                                 {reviews.map((rev) => (
-                                    <div key={rev.id} className="review-card" style={{padding: '1.2rem', backgroundColor: '#fafafa', borderRadius: '12px', border: '1px solid #f0f0f0'}}>
-                                        <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.6rem'}}>
-                                            <strong style={{fontSize: '1rem'}}>{rev.userName}</strong>
+                                    <div key={rev.id} className="review-card" style={{padding: '1.15rem', backgroundColor: '#fffdf9', borderRadius: '14px', border: '1px solid #efe5da'}}>
+                                        <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.45rem'}}>
+                                            <strong style={{fontSize: '0.98rem'}}>{rev.userName}{rev.verifiedPurchase && <small style={{ color: '#8f5e36', fontWeight: 500 }}> · Verified purchase</small>}</strong>
                                             <span style={{color: '#999', fontSize: '0.8rem'}}>{new Date(rev.createdAt).toLocaleDateString()}</span>
                                         </div>
-                                        <div style={{color: '#d4af37', marginBottom: '0.6rem', letterSpacing: '1px'}}>
+                                        <div style={{color: '#d4af37', marginBottom: rev.comment || rev.fit ? '0.45rem' : 0, letterSpacing: '1px'}}>
                                             {'★'.repeat(rev.rating)}{'☆'.repeat(5 - rev.rating)}
                                         </div>
-                                        <p style={{margin: 0, color: '#555', lineHeight: '1.5', fontSize: '0.9rem'}}>{rev.comment}</p>
+                                        {rev.comment && <p style={{margin: 0, color: '#555', lineHeight: '1.5', fontSize: '0.9rem'}}>{rev.comment}</p>}
+                                        {rev.fit && <span className="review-fit-badge">{({small: 'Runs small', true: 'True to size', large: 'Runs large'})[rev.fit]}</span>}
                                     </div>
                                 ))}
                             </div>
                         )}
                     </div>
 
-                    <div className="write-review-card" style={{flex: '0 0 380px', maxWidth: '100%', minWidth: 0, backgroundColor: '#fffcf9', padding: '1.5rem', borderRadius: '16px', border: '1px solid #faeedd', boxSizing: 'border-box'}}>
-                        <h3 style={{fontFamily: 'var(--font-title)', marginBottom: '1.2rem', color: '#b97a66', fontSize: '1.4rem'}}>Write a Review</h3>
+                    <div className="write-review-card" style={{flex: '0 0 380px', maxWidth: '100%', minWidth: 0, backgroundColor: '#fffdf9', padding: '1.5rem', borderRadius: '16px', border: '1px solid #efe5da', boxSizing: 'border-box'}}>
+                        <h3 style={{fontFamily: 'var(--font-title)', marginBottom: '1.1rem', color: 'var(--color-text)', fontSize: '1.35rem'}}>Write a Review</h3>
                         <form onSubmit={submitReview}>
                             {reviewFormError && (
-                                <div style={{backgroundColor: '#ffebee', color: '#c62828', padding: '1rem', borderRadius: '6px', marginBottom: '1.5rem', fontSize:'0.9rem'}}>
+                                <div style={{backgroundColor: '#fdf2f2', color: '#9b1c1c', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontSize:'0.88rem', border: '1px solid #f5c6cb'}}>
                                     {reviewFormError}
                                 </div>
                             )}
+                            {reviewSuccessMsg && (
+                                <div style={{backgroundColor: '#f3faf5', color: '#1f5c35', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontSize:'0.88rem', border: '1px solid #cce6d4'}}>
+                                    {reviewSuccessMsg}
+                                </div>
+                            )}
                             
-                            <div style={{marginBottom: '1.25rem'}}>
-                                <label style={{display: 'block', marginBottom: '0.4rem', fontSize: '0.88rem', color: '#555', fontWeight: '500'}}>Rating</label>
+                            <div style={{marginBottom: '1rem'}}>
+                                <label style={{display: 'block', marginBottom: '0.35rem', fontSize: '0.88rem', color: '#4a4744', fontWeight: '500'}}>Rating</label>
                                 <div className="review-star-rating">
                                     {[1, 2, 3, 4, 5].map(star => (
                                         <span 
@@ -801,28 +803,53 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                                 </div>
                             </div>
 
-                            <div style={{marginBottom: '1.25rem'}}>
-                                <label style={{display: 'block', marginBottom: '0.4rem', fontSize: '0.88rem', color: '#555', fontWeight: '500'}}>Your Review</label>
+                            <div style={{marginBottom: '1rem'}}>
+                                <label htmlFor="product-review-comment" style={{display: 'block', marginBottom: '0.4rem', fontSize: '0.88rem', color: '#4a4744', fontWeight: '500'}}>Your Review</label>
                                 <textarea 
-                                    rows="4" 
+                                    id="product-review-comment"
+                                    rows="3" 
                                     className="review-textarea"
-                                    placeholder="What did you like about this product? Share your experience with fit, fabric & style..."
+                                    placeholder="Share how the fabric, colour, or look felt for you..."
                                     value={comment}
                                     onChange={(e) => setComment(e.target.value)}
-                                    required
                                 ></textarea>
                             </div>
 
-                            <button 
+                            <div style={{marginBottom: '1.25rem'}}>
+                                <span style={{display: 'block', marginBottom: '0.45rem', fontSize: '0.88rem', color: '#4a4744', fontWeight: '500'}}>How did it fit?</span>
+                                <div className="fit-pill-group">
+                                    {[
+                                        { value: 'small', label: 'Runs small' },
+                                        { value: 'true', label: 'True to size' },
+                                        { value: 'large', label: 'Runs large' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.value}
+                                            type="button"
+                                            className={`fit-pill ${reviewFit === opt.value ? 'active' : ''}`}
+                                            onClick={() => setReviewFit(prev => (prev === opt.value ? '' : opt.value))}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <button
                                 type="submit" 
                                 className="review-submit-btn" 
-                                disabled={reviewLoading}
+                                disabled={reviewLoading || !authUser?.emailVerified}
                             >
                                 {reviewLoading ? 'Submitting Review...' : 'Submit Review'}
                             </button>
                             {!authUser && (
-                                <p style={{fontSize: '0.8rem', color: '#888', marginTop: '1rem', textAlign: 'center'}}>
-                                    You will review as a guest. <Link to="/auth" style={{color: 'var(--color-peach)'}}>Sign in</Link> to link this to your profile.
+                                <p style={{fontSize: '0.82rem', color: '#888', marginTop: '0.9rem', textAlign: 'center'}}>
+                                    <Link to="/auth" style={{color: '#8f5e36', fontWeight: 500}}>Sign in</Link> with a verified email to post a review.
+                                </p>
+                            )}
+                            {authUser && !authUser.emailVerified && (
+                                <p style={{fontSize: '0.82rem', color: '#888', marginTop: '0.9rem', textAlign: 'center'}}>
+                                    Verify your email before posting a review.
                                 </p>
                             )}
                         </form>

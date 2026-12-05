@@ -1,34 +1,44 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
-import { Gift, Copy, X, ArrowLeft, Loader2 } from 'lucide-react';
+import { Gift, X, ArrowLeft, Loader2, Star } from 'lucide-react';
 import { auth, API_BASE_URL } from '../data/config';
 import { formatError } from '../utils/errors';
+import CopyButton from '../components/CopyButton';
+import './SpinWheel.css';
 
-const logicalSegments = [
+const spinResults = [
     { label: 'Free Kurthi', color: '#D4A373' }, // index 0
     { label: '5% OFF', color: '#FAEDCD' },     // index 1
     { label: '10% OFF', color: '#E9EDC9' },    // index 2
     { label: 'Better Luck Next Time', color: '#FEFAE0' }, // index 3
 ];
 
-const segmentWidth = 360 / logicalSegments.length;
-const wheelColors = logicalSegments.map(({ color }, index) =>
-    color + ' ' + index * segmentWidth + 'deg ' + (index + 1) * segmentWidth + 'deg'
+// Each slice points to a server result. Repeating a slice only changes the animation.
+const wheelResults = [0, 1, 0, 2, 0, 3];
+const sliceWidth = 360 / wheelResults.length;
+const wheelColors = wheelResults.map((resultIndex, sliceIndex) =>
+    `${spinResults[resultIndex].color} ${sliceIndex * sliceWidth}deg ${(sliceIndex + 1) * sliceWidth}deg`
 ).join(', ');
 
-const SpinWheel = () => {
+const isFreeKurthiCoupon = coupon => coupon?.code?.startsWith('SPIN-FREEKURTHI-');
+
+const SpinWheel = ({ reviewBacklog = [] }) => {
     const navigate = useNavigate();
     const [isSpinning, setIsSpinning] = useState(false);
     const [result, setResult] = useState(null);
     const [rotation, setRotation] = useState(0);
     const [showModal, setShowModal] = useState(false);
     const [error, setError] = useState('');
-    const [copied, setCopied] = useState(false);
+    const [freeRewards, setFreeRewards] = useState(null);
+    const [rewardsError, setRewardsError] = useState(false);
+    const dialogRef = useRef(null);
+    const spinTimer = useRef(null);
 
     const [config, setConfig] = useState(null);
     const [profile, setProfile] = useState(null);
     const [loadingConfig, setLoadingConfig] = useState(true);
+    const canSpin = !isSpinning && profile?.availableSpins > 0;
 
     useEffect(() => {
         // Fetch config
@@ -43,33 +53,60 @@ const SpinWheel = () => {
                 setLoadingConfig(false);
             });
 
-        const unsubscribe = auth.onAuthStateChanged(async (user) => {
-            if (!user) {
-                // If not logged in, prompt or redirect
-                setError('Please log in to spin the wheel.');
-                setProfile(null);
-            } else {
-                setError('');
-                // Fetch profile to get spins
-                user.getIdToken().then(token => {
-                    fetch(`${API_BASE_URL}/api/profile/me`, {
-                        headers: {
-                            'Authorization': `Bearer ${token}`,
-                            'X-User-Id': user.uid
-                        }
-                    })
-                    .then(res => res.json())
-                    .then(data => setProfile(data))
-                    .catch(console.error);
-                });
+        let accountRequest;
+        const getAccountData = (path, token, signal) => fetch(`${API_BASE_URL}${path}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal
+        }).then(response => {
+            if (!response.ok) throw new Error('Could not load account details.');
+            return response.json();
+        });
+
+        const unsubscribe = auth.onAuthStateChanged(async user => {
+            accountRequest?.abort();
+            const request = new AbortController();
+            accountRequest = request;
+            setFreeRewards(null);
+            setRewardsError(false);
+            setProfile(null);
+            setShowModal(false);
+            setError(user ? '' : 'Please log in to spin the wheel.');
+            if (!user) return;
+
+            try {
+                const token = await user.getIdToken();
+                if (request.signal.aborted) return;
+                const [profileResult, couponResult] = await Promise.allSettled([
+                    getAccountData('/api/profile/me', token, request.signal),
+                    getAccountData('/api/profile/coupons', token, request.signal)
+                ]);
+                if (request.signal.aborted) return;
+                if (profileResult.status === 'fulfilled') setProfile(profileResult.value);
+                else setError('Could not load your spin balance. Refresh to try again.');
+                if (couponResult.status === 'fulfilled' && Array.isArray(couponResult.value)) {
+                    setFreeRewards(couponResult.value.filter(isFreeKurthiCoupon));
+                } else {
+                    setRewardsError(true);
+                }
+            } catch {
+                if (!request.signal.aborted) setRewardsError(true);
             }
         });
-        return () => unsubscribe();
+        return () => {
+            unsubscribe();
+            accountRequest?.abort();
+            clearTimeout(spinTimer.current);
+        };
     }, []);
+
+    useEffect(() => {
+        if (showModal && !dialogRef.current?.open) dialogRef.current?.showModal();
+    }, [showModal]);
 
     const handleSpin = async () => {
         if (isSpinning) return;
-        if (!auth.currentUser) {
+        const user = auth.currentUser;
+        if (!user) {
             navigate('/auth', { state: { returnUrl: '/spin-and-win' } });
             return;
         }
@@ -79,13 +116,12 @@ const SpinWheel = () => {
         setResult(null);
 
         try {
-            const token = await auth.currentUser.getIdToken();
+            const token = await user.getIdToken();
             const res = await fetch(`${API_BASE_URL}/api/spin-wheel`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`,
-                    'X-User-Id': auth.currentUser.uid
+                    'Authorization': `Bearer ${token}`
                 }
             });
 
@@ -94,13 +130,15 @@ const SpinWheel = () => {
             }
 
             const data = await res.json();
-            const targetSegment = data.segmentIndex;
-            if (!Number.isInteger(targetSegment) || !logicalSegments[targetSegment]) {
+            const resultIndex = data.segmentIndex;
+            if (!Number.isInteger(resultIndex) || !spinResults[resultIndex]) {
                 throw new Error('The spin result could not be displayed.');
             }
-            const targetAngle = 360 - ((targetSegment + 0.5) * segmentWidth);
+            const matchingSlices = wheelResults.flatMap((value, sliceIndex) => value === resultIndex ? [sliceIndex] : []);
+            const targetSlice = matchingSlices[Math.floor(Math.random() * matchingSlices.length)];
+            const targetAngle = 360 - ((targetSlice + 0.5) * sliceWidth);
             // Keep the pointer away from the edge of the winning slice.
-            const randomOffset = (Math.random() - 0.5) * (segmentWidth - 10);
+            const randomOffset = (Math.random() - 0.5) * (sliceWidth - 10);
             
             // Calculate absolute rotation so subsequent spins work correctly
             const currentSpins = Math.floor(rotation / 360);
@@ -110,8 +148,9 @@ const SpinWheel = () => {
             setRotation(newRotation);
 
             // Wait for animation to finish (CSS transition is 4 seconds)
-            setTimeout(() => {
+            spinTimer.current = setTimeout(() => {
                 setIsSpinning(false);
+                if (auth.currentUser?.uid !== user.uid) return;
                 setResult(data);
                 
                 if (data.coupon) {
@@ -123,9 +162,12 @@ const SpinWheel = () => {
                     });
                 }
                 
-                // Deduct spin visually
-                if (profile) {
-                    setProfile({...profile, availableSpins: Math.max(0, profile.availableSpins - 1)});
+                setProfile(current => current && {
+                    ...current, availableSpins: Math.max(0, current.availableSpins - 1)
+                });
+                if (isFreeKurthiCoupon(data.coupon)) {
+                    setFreeRewards(current => [data.coupon, ...(current || []).filter(coupon => coupon.code !== data.coupon.code)]);
+                    setRewardsError(false);
                 }
 
                 setShowModal(true);
@@ -138,20 +180,26 @@ const SpinWheel = () => {
         }
     };
 
-    const copyCoupon = () => {
-        if (result?.coupon) {
-            navigator.clipboard.writeText(result.coupon.code);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        }
-    };
-
     return (
-        <div style={{minHeight: '80vh', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '2rem 1rem'}}>
-            <div style={{width: '100%', maxWidth: '800px', display: 'flex', justifyContent: 'flex-start', marginBottom: '1rem'}}>
-                <Link to="/" style={{display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-text-light)', textDecoration: 'none'}}>
-                    <ArrowLeft size={20} /> Back to Home
+        <main className="spin-page">
+            <div style={{width: '100%', maxWidth: '1200px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem'}}>
+                <Link to="/" className="site-back-link" style={{ marginBottom: 0 }}>
+                    <ArrowLeft size={16} aria-hidden="true" /> Back to Home
                 </Link>
+                {profile && (
+                    <button
+                        type="button"
+                        className="spin-backlog-icon-btn"
+                        onClick={() => navigate('/rate-orders')}
+                        aria-label={reviewBacklog.length > 0 ? `Pending ratings for free spins (${reviewBacklog.length})` : 'Pending ratings for free spins'}
+                        title={reviewBacklog.length > 0 ? `${reviewBacklog.length} order waiting for rating · Earn free spin` : 'Rate orders for free spins'}
+                    >
+                        <Star size={18} fill={reviewBacklog.length > 0 ? '#D4A373' : 'none'} aria-hidden="true" />
+                        {reviewBacklog.length > 0 && (
+                            <span className="spin-backlog-dot">{reviewBacklog.length}</span>
+                        )}
+                    </button>
+                )}
             </div>
 
             <h1 style={{fontSize: '2.5rem', fontFamily: 'var(--font-heading)', color: 'var(--color-primary)', textAlign: 'center', marginBottom: '0.5rem'}}>Spin & Win!</h1>
@@ -166,11 +214,12 @@ const SpinWheel = () => {
             ) : (
                 <>
                     <p style={{color: 'var(--color-text-light)', textAlign: 'center', marginBottom: '1rem', maxWidth: '500px'}}>
-                        Spin for a free Kurthi or a discount on your next order. The slices show possible outcomes and do not represent the odds.
+                        Spin for a chance to win a free Kurthi or a discount.
+                        The number and size of slices do not indicate the odds.
                     </p>
                     
                     {profile && (
-                        <div style={{textAlign: 'center', marginBottom: '2rem', padding: '0.75rem 1.5rem', backgroundColor: '#FAEDCD', borderRadius: '50px', display: 'inline-block', fontWeight: 'bold', color: 'var(--color-primary)', border: '2px solid var(--color-primary)'}}>
+                        <div style={{textAlign: 'center', marginBottom: '2.25rem', padding: '0.75rem 1.5rem', backgroundColor: '#FAEDCD', borderRadius: '50px', display: 'inline-block', fontWeight: 'bold', color: 'var(--color-primary)', border: '2px solid var(--color-primary)'}}>
                             Available Spins: {profile.availableSpins || 0}
                         </div>
                     )}
@@ -186,7 +235,7 @@ const SpinWheel = () => {
                 </div>
             )}
 
-            <div style={{position: 'relative', width: '300px', height: '300px', margin: '0 auto'}}>
+            <div className="spin-wheel-frame" aria-hidden="true">
                 {/* The Pointer */}
                 <div style={{
                     position: 'absolute',
@@ -204,6 +253,7 @@ const SpinWheel = () => {
 
                 {/* The Wheel */}
                 <div 
+                    className="spin-wheel-disc"
                     style={{
                         width: '100%',
                         height: '100%',
@@ -217,23 +267,24 @@ const SpinWheel = () => {
                         background: 'conic-gradient(' + wheelColors + ')'
                     }}
                 >
-                    {logicalSegments.map((segment, index) => {
-                        const angle = (index + 0.5) * segmentWidth;
+                    {wheelResults.map((resultIndex, index) => {
+                        const segment = spinResults[resultIndex];
+                        const angle = (index + 0.5) * sliceWidth;
                         return (
                             <div key={index} style={{
                                 position: 'absolute',
                                 top: '50%',
                                 left: '50%',
-                                transform: `translate(-50%, -50%) rotate(${angle}deg) translateY(-95px)`,
+                                transform: `translate(-50%, -50%) rotate(${angle}deg) translateY(-31cqw)`,
                                 textAlign: 'center',
                                 fontWeight: '700',
-                                fontSize: '0.9rem',
+                                fontSize: 'clamp(0.68rem, 4cqw, 0.95rem)',
                                 color: segment.color === '#D4A373' ? 'white' : 'var(--color-text)',
-                                width: '100px',
+                                width: '29cqw',
                                 textShadow: segment.color === '#D4A373' ? '0 1px 2px rgba(0,0,0,0.3)' : 'none',
                                 lineHeight: '1.2'
                             }}>
-                                {segment.label}
+                                <span className="spin-wheel-label" style={{ transform: `rotate(${-angle - rotation}deg)` }}>{segment.label}</span>
                             </div>
                         );
                     })}
@@ -256,7 +307,7 @@ const SpinWheel = () => {
 
             <button 
                 onClick={handleSpin} 
-                disabled={isSpinning || !!error || (profile && profile.availableSpins <= 0)}
+                disabled={!canSpin}
                 style={{
                     marginTop: '3rem',
                     padding: '1rem 3rem',
@@ -266,13 +317,13 @@ const SpinWheel = () => {
                     color: 'white',
                     border: 'none',
                     borderRadius: '50px',
-                    cursor: isSpinning || error || (profile && profile.availableSpins <= 0) ? 'not-allowed' : 'pointer',
+                    cursor: canSpin ? 'pointer' : 'not-allowed',
                     boxShadow: '0 4px 15px rgba(212, 163, 115, 0.4)',
                     transition: 'transform 0.2s, box-shadow 0.2s',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '0.5rem',
-                    opacity: isSpinning || error || (profile && profile.availableSpins <= 0) ? 0.7 : 1
+                    opacity: canSpin ? 1 : 0.7
                 }}
             >
                 {isSpinning ? (
@@ -281,107 +332,69 @@ const SpinWheel = () => {
             </button>
             
             {profile && profile.availableSpins <= 0 && !error && !isSpinning && (
-                <p style={{marginTop: '1rem', color: '#c62828', fontWeight: '500'}}>You have 0 spins left. Place an order to earn more!</p>
+                <p style={{marginTop: '1rem', color: '#c62828', fontWeight: '500', textAlign: 'center'}}>
+                    {reviewBacklog.length > 0 ? (
+                        <>
+                            You have 0 spins left.{' '}
+                            <Link to="/rate-orders" style={{ color: '#8F5E36', textDecoration: 'underline', fontWeight: 600 }}>
+                                Rate your orders to earn a free spin
+                            </Link>
+                            !
+                        </>
+                    ) : (
+                        'You have 0 spins left. Place an order to earn more!'
+                    )}
+                </p>
             )}
 
-            {/* Result Modal */}
-            {showModal && result && (
-                <div style={{
-                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, 
-                    backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1000,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    backdropFilter: 'blur(5px)'
-                }}>
-                    <div style={{
-                        backgroundColor: 'white',
-                        padding: '2.5rem',
-                        borderRadius: '20px',
-                        maxWidth: '400px',
-                        width: '90%',
-                        textAlign: 'center',
-                        position: 'relative',
-                        boxShadow: '0 20px 50px rgba(0,0,0,0.2)'
-                    }}>
-                        <button 
-                            onClick={() => setShowModal(false)}
-                            style={{
-                                position: 'absolute', top: '15px', right: '15px',
-                                background: 'none', border: 'none', cursor: 'pointer',
-                                color: 'var(--color-text-light)'
-                            }}
-                        >
-                            <X size={24} />
-                        </button>
+            {(profile || freeRewards || rewardsError) && (
+                <section className="spin-rewards" aria-labelledby="free-kurthi-rewards">
+                    <h2 id="free-kurthi-rewards">My Free Kurthi Rewards</h2>
+                    {rewardsError ? <p>Could not load your rewards. Refresh to try again.</p> :
+                        !freeRewards ? <p role="status">Loading rewards…</p> :
+                        freeRewards.length === 0 ? <p>You have no Free Kurthi coupons available.</p> :
+                        <ul>
+                            {freeRewards.map(coupon => (
+                                <li key={coupon.code} className="spin-reward-code">
+                                    <code>{coupon.code}</code>
+                                    <CopyButton text={coupon.code} label="Copy code" />
+                                </li>
+                            ))}
+                        </ul>
+                    }
+                </section>
+            )}
 
-                        {result.coupon ? (
-                            <>
-                                <div style={{width: '80px', height: '80px', backgroundColor: '#FAEDCD', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem'}}>
-                                    <Gift size={40} color="var(--color-primary)" />
-                                </div>
-                                <h2 style={{fontFamily: 'var(--font-heading)', color: 'var(--color-primary)', fontSize: '2rem', marginBottom: '0.5rem'}}>Congratulations!</h2>
-                                <p style={{color: 'var(--color-text)', marginBottom: '0.5rem', fontSize: '1.1rem'}}>
-                                    You won <strong>{logicalSegments[result.segmentIndex].label}</strong>!
-                                </p>
-                                <p style={{color: 'var(--color-text-light)', marginBottom: '1.5rem', fontSize: '0.9rem', fontStyle: 'italic'}}>
-                                    {result.coupon.code.includes('KURTHI') ? 
-                                        "(This discount is exclusively applicable to a single Kurthi in your cart.)" : 
-                                        "(This discount is applicable to your entire cart total!)"}
-                                </p>
-                                
-                                <div style={{
-                                    backgroundColor: '#f5f5f5', border: '2px dashed var(--color-primary)',
-                                    padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem',
-                                    display: 'flex', justifyContent: 'space-between', alignItems: 'center'
-                                }}>
-                                    <span style={{fontSize: '1.2rem', fontWeight: 'bold', letterSpacing: '2px', color: 'var(--color-text)'}}>
-                                        {result.coupon.code}
-                                    </span>
-                                    <button 
-                                        onClick={copyCoupon}
-                                        style={{
-                                            background: 'none', border: 'none', cursor: 'pointer',
-                                            color: 'var(--color-primary)', display: 'flex', alignItems: 'center', gap: '0.25rem'
-                                        }}
-                                        title="Copy to clipboard"
-                                    >
-                                        <Copy size={20} /> {copied ? 'Copied!' : 'Copy'}
-                                    </button>
-                                </div>
-                                
-                                <Link 
-                                    to="/shop"
-                                    style={{
-                                        display: 'inline-block', padding: '0.8rem 2rem',
-                                        backgroundColor: 'var(--color-primary)', color: 'white',
-                                        textDecoration: 'none', borderRadius: '8px', fontWeight: '600'
-                                    }}
-                                >
-                                    Shop Now
-                                </Link>
-                            </>
-                        ) : (
-                            <>
-                                <h2 style={{fontFamily: 'var(--font-heading)', color: 'var(--color-primary)', fontSize: '2rem', marginBottom: '1rem'}}>Aww!</h2>
-                                <p style={{color: 'var(--color-text)', marginBottom: '2rem', fontSize: '1.1rem'}}>
-                                    {logicalSegments[result.segmentIndex].label}. Don't worry, you can try again later!
-                                </p>
-                                <button 
-                                    onClick={() => setShowModal(false)}
-                                    style={{
-                                        padding: '0.8rem 2rem', backgroundColor: 'var(--color-primary)', 
-                                        color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer'
-                                    }}
-                                >
-                                    Continue Shopping
-                                </button>
-                            </>
-                        )}
-                    </div>
-                </div>
+            {showModal && result && (
+                <dialog ref={dialogRef} className="spin-result" onClose={() => setShowModal(false)} aria-labelledby="spin-result-title">
+                    <button type="button" className="spin-result-close" aria-label="Close result" onClick={() => dialogRef.current?.close()}>
+                        <X size={22} aria-hidden="true" />
+                    </button>
+                    {result.coupon ? (
+                        <>
+                            <div className="spin-result-icon"><Gift size={32} aria-hidden="true" /></div>
+                            <h2 id="spin-result-title">You won {spinResults[result.segmentIndex].label}!</h2>
+                            <p>{result.coupon.code.includes('KURTHI')
+                                ? 'Applies to one Kurthi in your cart.'
+                                : 'Applies to your cart subtotal.'}</p>
+                            <div className="spin-reward-code">
+                                <code>{result.coupon.code}</code>
+                                <CopyButton text={result.coupon.code} label="Copy code" />
+                            </div>
+                            <Link to="/shop" className="spin-result-cta">Shop now</Link>
+                        </>
+                    ) : (
+                        <>
+                            <h2 id="spin-result-title">Better luck next time</h2>
+                            <p>Place an order to earn another spin.</p>
+                            <button type="button" className="spin-result-cta" onClick={() => dialogRef.current?.close()}>Back to the wheel</button>
+                        </>
+                    )}
+                </dialog>
             )}
             </>
             )}
-        </div>
+        </main>
     );
 };
 

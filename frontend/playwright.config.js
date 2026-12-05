@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const baseURL = 'http://127.0.0.1:4175';
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -8,7 +10,7 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: 'html',
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -20,9 +22,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: process.platform === 'win32' ? 'npm.cmd run dev' : 'npm run dev',
-    url: 'http://localhost:5173',
-    reuseExistingServer: true,
+    command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4175 --strictPort --bypass-lock',
+    url: baseURL,
     timeout: 120 * 1000,
   },
 });

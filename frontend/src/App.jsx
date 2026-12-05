@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, BrowserRouter } from 'react-router-dom';
 import Footer from './components/Footer';
+import StorePreferences from './components/StorePreferences';
+import ReviewBacklogPrompt from './components/ReviewBacklogPrompt';
 import Navbar from './components/Navbar';
 import AnnouncementTicker from './components/home/AnnouncementTicker';
 import ScrollToTop from './components/ScrollToTop';
@@ -12,6 +14,7 @@ import CheckoutSuccess from './pages/CheckoutSuccess';
 import MockPayment from './pages/MockPayment';
 import Home from './pages/Home';
 import ProductDetails from './pages/ProductDetails';
+import ShoppingDrop from './pages/ShoppingDrop';
 import ProfilePage from './pages/ProfilePage';
 import OrderDetails from './pages/OrderDetails';
 import CompleteProfile from './pages/CompleteProfile';
@@ -20,6 +23,7 @@ import About from './pages/About';
 import Blog from './pages/Blog';
 import WishlistPage from './pages/WishlistPage';
 import SpinWheel from './pages/SpinWheel';
+import RateOrdersPage from './pages/RateOrdersPage';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import RefundPolicy from './pages/RefundPolicy';
 import ContactUs from './pages/ContactUs';
@@ -51,6 +55,8 @@ const AppRoutesContent = () => {
     const [loading, setLoading] = useState(true);
     const [globalSearch, setGlobalSearch] = useState('');
     const [profileIncomplete, setProfileIncomplete] = useState(false);
+    const [reviewBacklog, setReviewBacklog] = useState([]);
+    const [seenReviewIds, setSeenReviewIds] = useState([]);
 
     const { authUser, authLoading } = useAuth();
     const { 
@@ -84,6 +90,67 @@ const AppRoutesContent = () => {
                 setLoading(false);
             });
     }, []);
+
+    const refreshReviewBacklog = useCallback(() => {
+        if (!authUser) {
+            setReviewBacklog([]);
+            return;
+        }
+        apiClient.get('/api/profile/review-backlog')
+            .then(data => {
+                if (data && Array.isArray(data.items)) {
+                    setReviewBacklog(data.items);
+                } else {
+                    setReviewBacklog([]);
+                }
+            })
+            .catch(() => {});
+    }, [authUser]);
+
+    useEffect(() => {
+        refreshReviewBacklog();
+    }, [refreshReviewBacklog]);
+
+    const handleReviewCompleted = useCallback((completedOrderId) => {
+        if (completedOrderId) {
+            setReviewBacklog(prev => prev.filter(item => item.orderId !== completedOrderId));
+        }
+        refreshReviewBacklog();
+    }, [refreshReviewBacklog]);
+
+    useEffect(() => {
+        if (!authUser?.uid) {
+            setSeenReviewIds([]);
+            return;
+        }
+        try {
+            const raw = localStorage.getItem(`tet_seen_review_orders_${authUser.uid}`);
+            const parsed = raw ? JSON.parse(raw) : [];
+            setSeenReviewIds(Array.isArray(parsed) ? parsed : []);
+        } catch {
+            setSeenReviewIds([]);
+        }
+    }, [authUser?.uid]);
+
+    const markReviewBacklogSeen = useCallback(() => {
+        if (!authUser?.uid || reviewBacklog.length === 0) return;
+        const incomingIds = reviewBacklog.map(item => item.orderId).filter(Boolean);
+        setSeenReviewIds(prev => {
+            const merged = Array.from(new Set([...prev, ...incomingIds]));
+            if (merged.length === prev.length) return prev;
+            try {
+                localStorage.setItem(`tet_seen_review_orders_${authUser.uid}`, JSON.stringify(merged));
+            } catch {
+                // Ignore storage errors when private mode blocks storage.
+            }
+            return merged;
+        });
+    }, [authUser?.uid, reviewBacklog]);
+
+    const unseenReviewCount = useMemo(
+        () => reviewBacklog.filter(item => !seenReviewIds.includes(item.orderId)).length,
+        [reviewBacklog, seenReviewIds]
+    );
 
     useEffect(() => {
         if (authUser) {
@@ -126,6 +193,8 @@ const AppRoutesContent = () => {
                 globalSearch={globalSearch}
                 setGlobalSearch={setGlobalSearch}
                 profileIncomplete={profileIncomplete}
+                pendingReviewCount={reviewBacklog.length}
+                unseenReviewCount={unseenReviewCount}
             />
             <Routes>
                 <Route 
@@ -154,15 +223,17 @@ const AppRoutesContent = () => {
 
                 <Route path="/about" element={<About />} />
                 <Route path="/blog" element={<Blog />} />
-                <Route path="/product/:id/:slug?" element={<ProductDetails products={products} addToCart={addToCart} wishlist={wishlist} toggleWishlist={toggleWishlist} authUser={authUser} />} />
+                <Route path="/drop/:slug" element={<ShoppingDrop authUser={authUser} />} />
+                <Route path="/product/:id/:slug?" element={<ProductDetails products={products} addToCart={addToCart} wishlist={wishlist} toggleWishlist={toggleWishlist} authUser={authUser} onReviewPosted={refreshReviewBacklog} />} />
                 <Route path="/cart" element={<Cart cart={cart} updateQuantity={updateQuantity} removeFromCart={removeFromCart} onApplyCoupon={setDiscount} discount={discount} authUser={authUser} wishlist={wishlist} toggleWishlist={toggleWishlist} profileIncomplete={profileIncomplete} />} />
                 <Route 
                     path="/checkout" 
                     element={<Checkout cart={cart} discount={discount} clearCart={clearCart} authUser={authUser} authLoading={authLoading} setProfileIncomplete={setProfileIncomplete} />} 
                 />
                 <Route path="/mock-payment" element={<MockPayment onPaymentSuccess={clearCart} />} />
-                <Route path="/checkout-success" element={<CheckoutSuccess />} />
-                <Route path="/spin-and-win" element={<SpinWheel />} />
+                <Route path="/checkout-success" element={<CheckoutSuccess reviewBacklog={reviewBacklog} onReviewCompleted={handleReviewCompleted} refreshReviewBacklog={refreshReviewBacklog} />} />
+                <Route path="/spin-and-win" element={<SpinWheel authUser={authUser} reviewBacklog={reviewBacklog} />} />
+                <Route path="/rate-orders" element={<RateOrdersPage authUser={authUser} reviewBacklog={reviewBacklog} onReviewCompleted={handleReviewCompleted} refreshReviewBacklog={refreshReviewBacklog} onViewed={markReviewBacklogSeen} />} />
                 <Route path="/profile" element={<ProfilePage authUser={authUser} setProfileIncomplete={setProfileIncomplete} />} />
                 <Route path="/profile/orders/:orderId" element={<OrderDetails />} />
                 <Route path="/complete-profile" element={<CompleteProfile authUser={authUser} />} />
@@ -192,6 +263,8 @@ const AppRoutesContent = () => {
                 } />
             </Routes>
             <AppFooterWrapper />
+            <StorePreferences user={authUser} />
+            <ReviewBacklogPrompt authUser={authUser} reviewBacklog={reviewBacklog} onCompleted={handleReviewCompleted} />
 
             {/* Premium Toast Drawer Notification */}
             {toastProduct && (

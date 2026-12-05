@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import Checkout from './Checkout';
 import AuthRequiredModal from '../components/AuthRequiredModal';
 import ShippingTimeline from '../components/ShippingTimeline';
@@ -120,10 +121,9 @@ const Cart = ({ cart, updateQuantity, removeFromCart, onApplyCoupon, discount, a
             <a 
                 href="#" 
                 onClick={handleBack} 
-                className="cart-back-link" 
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '1rem', color: 'var(--color-text-light)', textDecoration: 'none', fontSize: 'var(--font-size-sm)', fontWeight: '500' }}
+                className="site-back-link cart-back-link"
             >
-                &larr; Back
+                <ArrowLeft size={16} aria-hidden="true" /> Back
             </a>
             <h1 className="page-title">
                 Your Cart ({(cart || []).reduce((s, i) => s + (i.quantity || 1), 0)})

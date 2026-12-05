@@ -27,7 +27,7 @@ func (s *emailService) resendAPIKey() string {
 	return strings.TrimSpace(s.cfg.ResendAPIKey)
 }
 
-func (s *emailService) sendViaResend(apiKey, fromName, replyTo, to, subject, htmlBody, textBody string) error {
+func (s *emailService) sendViaResend(apiKey, fromName, replyTo, to, subject, htmlBody, textBody, idempotencyKey string) error {
 	sender, err := mail.ParseAddress(strings.TrimSpace(s.cfg.EmailFromAddress))
 	if err != nil {
 		return fmt.Errorf("EMAIL_FROM_ADDRESS must be a valid Resend sender address")
@@ -55,6 +55,9 @@ func (s *emailService) sendViaResend(apiKey, fromName, replyTo, to, subject, htm
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
 	resp, err := s.resendClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("send email via Resend: %w", err)

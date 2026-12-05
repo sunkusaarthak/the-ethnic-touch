@@ -9,7 +9,7 @@ type ConfigService interface {
 	GetSpinWheelConfig() (*models.SpinWheelConfig, error)
 	UpdateSpinWheelConfig(config *models.SpinWheelConfig) error
 	GetSpinWheelStats() (*models.SpinWheelStats, error)
-	
+
 	IncrementNewUserKurthiCounter() error
 	IncrementOrderKurthiCounter() error
 	ResetNewUserKurthiCounter() error
@@ -48,21 +48,11 @@ func (s *configService) GetSpinWheelStats() (*models.SpinWheelStats, error) {
 }
 
 func (s *configService) IncrementNewUserKurthiCounter() error {
-	stats, err := s.repo.GetSpinWheelStats()
-	if err != nil {
-		return err
-	}
-	stats.NewUsersSinceLastKurthi++
-	return s.repo.UpdateSpinWheelStats(stats)
+	return s.repo.IncrementSpinWheelCounter("new_users_since_last_kurthi")
 }
 
 func (s *configService) IncrementOrderKurthiCounter() error {
-	stats, err := s.repo.GetSpinWheelStats()
-	if err != nil {
-		return err
-	}
-	stats.OrdersSinceLastKurthi++
-	return s.repo.UpdateSpinWheelStats(stats)
+	return s.repo.IncrementSpinWheelCounter("orders_since_last_kurthi")
 }
 
 func (s *configService) ResetNewUserKurthiCounter() error {

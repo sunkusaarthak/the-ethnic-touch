@@ -49,3 +49,12 @@ export function cartSaleSavings(cart, catalog, sale) {
     return (cart || []).reduce((amount, item) =>
         amount + saleSavings(products.get(String(item.id)), sale) * (item.quantity || 1), 0) / 100;
 }
+
+export function productDiscountPercent(product) {
+    const price = Number(product?.price);
+    const original = Number(product?.originalPrice);
+    if (!Number.isFinite(price) || !Number.isFinite(original) || original <= price || price <= 0) {
+        return 0;
+    }
+    return Math.round(((original - price) / original) * 100);
+}

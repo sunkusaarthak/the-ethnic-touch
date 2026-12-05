@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -21,14 +23,16 @@ import (
 )
 
 type App struct {
-	DB           *sql.DB
-	Router       *http.ServeMux
-	Config       *config.Config
-	Logger       *slog.Logger
-	HTTPServer   *http.Server
-	OrderService service.OrderService
-	jobsCtx      context.Context
-	cancelJobs   context.CancelFunc
+	DB                     *sql.DB
+	Router                 *http.ServeMux
+	Config                 *config.Config
+	Logger                 *slog.Logger
+	HTTPServer             *http.Server
+	OrderService           service.OrderService
+	jobsCtx                context.Context
+	startOrderConfirmation func()
+	runAddressReminders    func()
+	cancelJobs             context.CancelFunc
 }
 
 func NewApp(cfg *config.Config, logger *slog.Logger) (*App, error) {
@@ -80,37 +84,49 @@ func (a *App) setupRoutes() {
 	if !emailSvc.IsConfigured() {
 		a.Logger.Warn("Order emails are disabled: configure RESEND_API_KEY or Gmail SMTP credentials")
 	}
-	orderSvc.SetPaymentConfirmedHandler(func(order *models.Order) {
-		if emailSvc.IsConfigured() {
-			go func(confirmed models.Order) {
-				// Keep the confirmed status snapshot when reloading order items.
-				if len(confirmed.Items) == 0 {
-					fullOrder, err := orderSvc.GetOrder(confirmed.ID)
-					if err != nil {
-						a.Logger.Error("Could not load items for order confirmation", "order_id", confirmed.ID, "error", err)
-					} else {
-						confirmed.Items = fullOrder.Items
-					}
-				}
-				if err := emailSvc.SendOrderConfirmation(&confirmed); err != nil {
-					a.Logger.Error("Could not send order confirmation", "order_id", confirmed.ID, "error", err)
-				}
-			}(*order)
+	orderPush := handlers.OrderPush{
+		DB: a.DB, Logger: a.Logger, SuperAdminEmail: a.Config.SuperAdminEmail,
+		PublicKey:  strings.TrimSpace(os.Getenv("WEB_PUSH_PUBLIC_KEY")),
+		PrivateKey: strings.TrimSpace(os.Getenv("WEB_PUSH_PRIVATE_KEY")),
+	}
+	orderSvc.SetCheckoutAttemptLookup(orderRepo.FindCheckoutAttempt)
+	orderSvc.SetCheckoutAttemptClaim(orderRepo.ClaimCheckoutAttempt)
+	shopping := handlers.Shopping{
+		Store:         repository.ShoppingAlerts{DB: a.DB},
+		AlertsEnabled: os.Getenv("SHOPPING_ALERTS_ENABLED") == "true" && strings.TrimSpace(a.Config.ResendAPIKey) != "",
+	}
+	a.startOrderConfirmation = func() {
+		if shopping.AlertsEnabled {
+			go runShoppingAlerts(a.jobsCtx, a.Logger, shopping.Store, shoppingAlertSite(os.Getenv("SHOPPING_ALERT_SITE_URL")), emailSvc.SendShoppingAlert)
 		}
-		if err := configSvc.IncrementOrderKurthiCounter(); err != nil {
-			a.Logger.Error("Could not update the order counter", "order_id", order.ID, "error", err)
+		go runOrderConfirmationJobs(a.jobsCtx, a.Logger, orderRepo, orderSvc, emailSvc, orderPush)
+	}
+	a.runAddressReminders = func() {
+		if !emailSvc.IsConfigured() {
+			return
 		}
-	})
+		sent, err := orderSvc.ProcessAddressReminders(emailSvc)
+		if err != nil {
+			a.Logger.Warn("Address reminder sweep encountered errors", "sent", sent, "error", err)
+		} else if sent > 0 {
+			a.Logger.Info("Sent delivery address reminders", "count", sent)
+		}
+	}
 
 	adminUserRepo := repository.NewAdminUserRepository(a.DB)
 
 	// Handlers
+	reviewSpinStore := repository.ReviewSpinStore{DB: a.DB}
+	reviewSpinHandler := handlers.ReviewSpinHandler{Store: reviewSpinStore}
 	productHandler := handlers.NewProductHandler(productSvc)
-	orderHandler := handlers.NewOrderHandler(orderSvc, profileSvc, configSvc, delhiverySvc, emailSvc)
+	productHandler.SetReviewSpinStore(reviewSpinStore)
+	orderHandler := handlers.NewOrderHandler(orderSvc, configSvc, delhiverySvc, emailSvc)
+	orderHandler.SetReviewSpinStore(reviewSpinStore)
+	orderHandler.SetProfileService(profileSvc)
 	couponHandler := handlers.NewCouponHandler(couponSvc)
 	profileHandler := handlers.NewProfileHandler(profileSvc, configSvc)
 	cartHandler := handlers.NewCartHandler(cartSvc)
-	spinHandler := handlers.NewSpinHandler(profileSvc, couponSvc, configSvc)
+	spinHandler := handlers.NewSpinHandler(profileRepo.Spin, configSvc)
 	configHandler := handlers.NewConfigHandler(configSvc, couponSvc)
 	configHandler.SetFlashCatalog(productSvc)
 	staffHandler := handlers.NewStaffHandler(adminUserRepo)
@@ -160,12 +176,27 @@ func (a *App) setupRoutes() {
 			productHandler.HandleProductByID(w, r)
 		}
 	})
-	a.Router.HandleFunc("/api/products/{id}/reviews", productHandler.HandleProductReviews)
+	a.Router.HandleFunc("GET /api/products/{id}/reviews", productHandler.HandleProductReviews)
+	reviewLimiter := middleware.NewRateLimiter(5, time.Minute)
+	a.Router.Handle("POST /api/products/{id}/reviews", reviewLimiter.Limit(customerAuth(http.HandlerFunc(productHandler.HandleProductReviews))))
 
 	rateLimiter := middleware.NewRateLimiter(30, time.Minute)
+	shoppingLimiter := middleware.NewRateLimiter(10, time.Minute)
+	a.Router.HandleFunc("GET /api/shopping-alerts", shopping.Alerts)
+	a.Router.Handle("GET /api/shopping-alerts/mine", customerAuth(http.HandlerFunc(shopping.MyAlerts)))
+	a.Router.Handle("POST /api/shopping-alerts", shoppingLimiter.Limit(customerAuth(http.HandlerFunc(shopping.Alerts))))
+	a.Router.Handle("DELETE /api/shopping-alerts", shoppingLimiter.Limit(customerAuth(http.HandlerFunc(shopping.Alerts))))
+	a.Router.Handle("GET /api/profile/promotional-email", customerAuth(http.HandlerFunc(shopping.PromotionalEmail)))
+	a.Router.Handle("PUT /api/profile/promotional-email", shoppingLimiter.Limit(customerAuth(http.HandlerFunc(shopping.PromotionalEmail))))
+	a.Router.HandleFunc("GET /api/drops", shopping.Drops(false))
+	a.Router.HandleFunc("GET /api/drops/{slug}", shopping.Drops(false))
+	a.Router.Handle("GET /api/admin/drops", adminOnly(shopping.Drops(true)))
+	a.Router.Handle("PUT /api/admin/drops", adminOnly(shopping.Drops(true)))
+	a.Router.Handle("GET /api/admin/shopping-alerts", adminOnly(http.HandlerFunc(shopping.AlertCounts)))
 
 	// Orders & Checkout
-	a.Router.HandleFunc("/api/checkout/shipping-estimate", orderHandler.HandleShippingEstimate)
+	shippingQuoteLimiter := middleware.NewRateLimiter(30, time.Minute)
+	a.Router.Handle("/api/checkout/shipping-estimate", shippingQuoteLimiter.Limit(http.HandlerFunc(orderHandler.HandleShippingEstimate)))
 	a.Router.HandleFunc("/api/checkout/shipping-timeline", orderHandler.HandleShippingTimeline)
 	a.Router.HandleFunc("/api/webhooks/delhivery", orderHandler.HandleDelhiveryWebhook)
 	a.Router.HandleFunc("/api/webhooks/razorpay", orderHandler.HandleRazorpayWebhook)
@@ -185,19 +216,27 @@ func (a *App) setupRoutes() {
 
 	a.Router.Handle("/api/orders/{id}/cancel", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.HandleCancelOrder))))
 	a.Router.Handle("/api/orders/cancel", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.HandleCancelOrder))))
+	a.Router.Handle("PATCH /api/orders/{id}/address", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.HandleUpdateOrderAddress))))
 
 	a.Router.Handle("/api/profile/orders", customerAuth(http.HandlerFunc(orderHandler.HandleGetOrder)))
+	a.Router.Handle("GET /api/profile/review-backlog", customerAuth(http.HandlerFunc(reviewSpinHandler.HandleBacklog)))
+	a.Router.Handle("POST /api/orders/{id}/review", reviewLimiter.Limit(customerAuth(http.HandlerFunc(reviewSpinHandler.HandleSubmitOrderReview))))
 
 	// Coupons & Gifting
 	a.Router.HandleFunc("/api/gift-tiers", couponHandler.HandleGetGiftTiers)
 	a.Router.HandleFunc("/api/admin/gift-tiers", adminOnly(http.HandlerFunc(couponHandler.HandleUpdateGiftTiers)).ServeHTTP)
-	a.Router.HandleFunc("/api/coupons/validate", rateLimiter.Limit(http.HandlerFunc(couponHandler.HandleValidateCoupon)).ServeHTTP)
+	a.Router.Handle("/api/coupons/validate", rateLimiter.Limit(middleware.OptionalCustomerAuth(http.HandlerFunc(couponHandler.HandleValidateCoupon))))
+	a.Router.Handle("GET /api/coupons/user", customerAuth(http.HandlerFunc(couponHandler.HandleUserCoupons)))
+	a.Router.Handle("GET /api/coupons/offers", middleware.OptionalCustomerAuth(http.HandlerFunc(couponHandler.HandlePublicOffers)))
 
 	// Spin the Wheel
 	a.Router.Handle("/api/spin-wheel", rateLimiter.Limit(customerAuth(http.HandlerFunc(spinHandler.HandleSpin))))
 
 	// Admin API Endpoints
 	a.Router.HandleFunc("/api/admin/orders", adminOrEmployee(http.HandlerFunc(orderHandler.HandleGetOrder)).ServeHTTP)
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		a.Router.Handle(method+" /api/admin/order-push", adminOrEmployee(orderPush))
+	}
 	a.Router.Handle("GET /api/admin/orders/alerts", adminOrEmployee(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -213,6 +252,7 @@ func (a *App) setupRoutes() {
 			a.Logger.Debug("Could not send order alerts", "error", err)
 		}
 	})))
+	a.Router.Handle("POST /api/admin/orders/resolve-payment", adminOnly(http.HandlerFunc(handlers.PaymentResolution(orderSvc.VerifyPaymentResolution, orderRepo.ResolvePaymentReview))))
 	a.Router.HandleFunc("/api/admin/orders/confirm-pickup", adminOrEmployee(http.HandlerFunc(orderHandler.HandleConfirmPickup)).ServeHTTP)
 	a.Router.HandleFunc("/api/admin/delhivery/batch-pickup", adminOnly(http.HandlerFunc(orderHandler.HandleTriggerDelhiveryBatch)).ServeHTTP)
 	a.Router.Handle("/api/admin/delhivery/resolve-dispatch", adminOnly(http.HandlerFunc(orderHandler.HandleResolveDelhiveryDispatch)))
@@ -283,7 +323,8 @@ func (a *App) setupRoutes() {
 	a.Router.HandleFunc("/api/admin/config/instagram", adminOnly(http.HandlerFunc(configHandler.HandleUpdateInstagramConfig)).ServeHTTP)
 	a.Router.HandleFunc("/api/admin/reels/fetch-thumbnail", adminOnly(http.HandlerFunc(configHandler.HandleFetchInstagramThumbnail)).ServeHTTP)
 	a.Router.HandleFunc("/api/admin/reels/sync-thumbnails", adminOnly(http.HandlerFunc(configHandler.HandleSyncAllInstagramThumbnails)).ServeHTTP)
-	a.Router.HandleFunc("/api/reels/video-url", configHandler.HandleGetInstagramReelVideo)
+	reelLimiter := middleware.NewRateLimiter(20, time.Minute)
+	a.Router.Handle("/api/reels/video-url", reelLimiter.Limit(http.HandlerFunc(configHandler.HandleGetInstagramReelVideo)))
 
 	// Preorder Pickup Config
 	a.Router.HandleFunc("/api/config/preorder-pickup", configHandler.HandleGetPreorderPickupConfig)
@@ -324,6 +365,7 @@ func (a *App) setupRoutes() {
 
 	// SEO Sitemap & OG Images
 	a.Router.HandleFunc("/sitemap.xml", sitemapHandler.HandleSitemap)
+	a.Router.HandleFunc("GET /api/share/product/{id}", ogHandler.ProductShare(shoppingAlertSite(os.Getenv("SHOPPING_ALERT_SITE_URL"))))
 	a.Router.HandleFunc("/api/og-image/", ogHandler.HandleOgImage)
 
 	// Dev Email Preview Endpoint (For testing & mobile preview in browser)
@@ -454,7 +496,9 @@ func (a *App) setupRoutes() {
 					if err == nil {
 						htmlContent := string(htmlBytes)
 						// Create dynamic meta tags
-						imageURL := "https://www.theethnictouch.com/api/og-image/" + product.ID + ".jpg"
+						productID := url.PathEscape(product.ID)
+						imageURL := "https://www.theethnictouch.com/api/og-image/" + productID + ".jpg"
+						productURL := "https://www.theethnictouch.com/product/" + productID
 
 						// Check availability for Schema
 						availability := "https://schema.org/OutOfStock"
@@ -466,36 +510,39 @@ func (a *App) setupRoutes() {
 						}
 
 						// JSON-LD structured data for Google Search Rich Snippets
-						jsonLD := fmt.Sprintf(`
-							<script type="application/ld+json">
-							{
-								"@context": "https://schema.org/",
-								"@type": "Product",
-								"name": "%s",
-								"image": "%s",
-								"description": "%s",
-								"brand": {
-									"@type": "Brand",
-									"name": "The Ethnic Touch"
-								},
-								"offers": {
-									"@type": "Offer",
-									"url": "%s",
-									"priceCurrency": "INR",
-									"price": "%f",
-									"availability": "%s"
-								}
-							}
-							</script>
-						`, product.Name, imageURL, product.Description, "https://www.theethnictouch.com"+path, product.Price, availability)
+						structuredData, err := json.Marshal(map[string]any{
+							"@context":    "https://schema.org/",
+							"@type":       "Product",
+							"name":        product.Name,
+							"image":       imageURL,
+							"description": product.Description,
+							"brand":       map[string]string{"@type": "Brand", "name": "The Ethnic Touch"},
+							"offers": map[string]any{
+								"@type": "Offer", "url": productURL, "priceCurrency": "INR",
+								"price": product.Price, "availability": availability,
+							},
+						})
+						if err != nil {
+							http.ServeFile(w, r, htmlPath)
+							return
+						}
+						jsonLD := `<script type="application/ld+json">` + string(structuredData) + `</script>`
 
+						shareDesc := handlers.ShareDescription(product)
+						shareTitle := strings.Join(strings.Fields(product.Name), " ")
 						twitterPrice := fmt.Sprintf("₹%.0f", product.Price)
 						dynamicTags := fmt.Sprintf(`
 							<title>%s | The Ethnic Touch</title>
 							<meta name="description" content="%s">
+							<meta property="og:site_name" content="The Ethnic Touch">
+							<meta property="og:locale" content="en_IN">
 							<meta property="og:title" content="%s">
 							<meta property="og:description" content="%s">
 							<meta property="og:image" content="%s">
+							<meta property="og:image:type" content="image/jpeg">
+							<meta property="og:image:width" content="1200">
+							<meta property="og:image:height" content="630">
+							<meta property="og:image:alt" content="%s">
 							<meta property="og:url" content="%s">
 							<meta property="og:type" content="product">
 							<meta property="product:price:amount" content="%f">
@@ -505,11 +552,16 @@ func (a *App) setupRoutes() {
 							<meta name="twitter:title" content="%s">
 							<meta name="twitter:description" content="%s">
 							<meta name="twitter:image" content="%s">
+							<meta name="twitter:image:alt" content="%s">
 							<meta name="twitter:label1" content="Price">
 							<meta name="twitter:data1" content="%s">
 							%s
-						`, product.Name, product.Description, product.Name, product.Description, imageURL, "https://www.theethnictouch.com"+path, product.Price, availability, product.Name, product.Description, imageURL, twitterPrice, jsonLD)
-						htmlContent = strings.Replace(htmlContent, "<!-- DYNAMIC_META_TAGS -->", dynamicTags, 1)
+						`, html.EscapeString(shareTitle), html.EscapeString(shareDesc), html.EscapeString(shareTitle), html.EscapeString(shareDesc), html.EscapeString(imageURL), html.EscapeString(shareTitle), html.EscapeString(productURL), product.Price, availability, html.EscapeString(shareTitle), html.EscapeString(shareDesc), html.EscapeString(imageURL), html.EscapeString(shareTitle), twitterPrice, jsonLD)
+						if before, rest, ok := strings.Cut(htmlContent, "<!-- DYNAMIC_META_TAGS -->"); ok {
+							if _, after, ok := strings.Cut(rest, "<!-- END_DYNAMIC_META_TAGS -->"); ok {
+								htmlContent = before + dynamicTags + `<link rel="canonical" href="` + html.EscapeString(productURL) + `">` + after
+							}
+						}
 
 						w.Header().Set("Content-Type", "text/html; charset=utf-8")
 						w.Write([]byte(htmlContent))
@@ -529,14 +581,20 @@ func (a *App) Run(port string) error {
 	handler := middleware.TracingMiddleware(middleware.LoggingMiddleware(a.Logger)(middleware.PanicRecoveryMiddleware(a.Logger)(middleware.SecurityHeadersMiddleware(middleware.CORSMiddleware(a.Router)))))
 
 	a.HTTPServer = &http.Server{
-		Addr:    ":" + port,
-		Handler: handler,
+		Addr:              ":" + port,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	return a.HTTPServer.ListenAndServe()
 }
 
 func (a *App) StartBackgroundJobs() {
+	if a.startOrderConfirmation != nil {
+		a.startOrderConfirmation()
+	}
 	if a.OrderService != nil && a.Config.DelhiveryAPIKey != "" && a.Config.ShippingProvider != "mock" {
 		go func() {
 			ticker := time.NewTicker(5 * time.Minute)
@@ -578,6 +636,9 @@ func (a *App) StartBackgroundJobs() {
 					} else if cleaned > 0 {
 						a.Logger.Info("Cleaned abandoned orders", "count", cleaned)
 					}
+				}
+				if a.runAddressReminders != nil {
+					a.runAddressReminders()
 				}
 			}
 		}

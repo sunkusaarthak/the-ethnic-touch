@@ -1,112 +1,132 @@
 (() => {
-    const button = document.getElementById('adminOrderAlertsButton');
+    const menuButton = document.getElementById('adminOrderAlertsMenu');
+    const dialog = document.getElementById('adminOrderAlertsDialog');
+    const toggle = document.getElementById('adminOrderAlertsButton');
     const status = document.getElementById('adminOrderAlertsStatus');
-    let stop = () => {};
+    let disableDevice = async () => {};
+    let updating;
 
-    window.configureAdminOrderAlerts = (user, apiBaseURL) => {
-        stop();
-        button.style.display = 'none';
-        status.textContent = '';
+    window.disableAdminOrderAlertsOnLogout = async () => {
+        toggle.disabled = true;
+        await updating;
+        return disableDevice();
+    };
+
+    window.configureAdminOrderAlerts = async (user, apiBaseURL) => {
+        const controller = new AbortController();
+        window.stopAdminOrderAlerts?.();
+        window.stopAdminOrderAlerts = () => controller.abort();
+        disableDevice = async () => {};
+        dialog.close();
+        toggle.onclick = null;
+        menuButton.hidden = !user;
         if (!user) return;
-        if (!window.isSecureContext || !('Notification' in window) || !('serviceWorker' in navigator)) {
-            status.textContent = 'Order alerts require a supported browser. On iPhone, open Admin from the Home Screen.';
+
+        const key = `admin-order-push:${user.uid}`;
+        const endpoint = `${apiBaseURL}/api/admin/order-push`;
+        let registration;
+        let publicKey;
+        async function request(method, body) {
+            const response = await fetch(endpoint, {
+                method, signal: controller.signal,
+                headers: { Authorization: `Bearer ${await user.getIdToken()}`, 'Content-Type': 'application/json' },
+                body: body && JSON.stringify(body)
+            });
+            if (!response.ok) throw new Error('Could not update order notifications');
+            return response;
+        }
+
+        menuButton.onclick = () => {
+            document.body.classList.remove('sidebar-open');
+            if (!dialog.open) dialog.showModal();
+        };
+        toggle.disabled = true;
+        status.textContent = 'Checking notification support…';
+
+        if (!window.isSecureContext || !('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+            status.textContent = 'On iPhone or iPad, add Admin to your Home Screen and open it from there. On other devices, use a browser that supports Web Push.';
             return;
         }
 
-        const key = `adminOrderAlerts:${user.uid}`;
-        let controller;
-        let timer;
-
-        stop = () => {
-            controller?.abort();
-            clearTimeout(timer);
-            button.onclick = null;
-        };
-
-        function disable(message) {
-            controller?.abort();
-            clearTimeout(timer);
-            localStorage.removeItem(key);
-            button.textContent = 'Enable order alerts';
-            status.textContent = message;
-        }
-
-        async function start() {
-            controller = new AbortController();
-            const { signal } = controller;
-            let seen;
-            button.textContent = 'Disable order alerts';
-            status.textContent = 'Connecting order alerts…';
-            let registration;
-            try {
-                await navigator.serviceWorker.register('/admin/order-alerts-worker.js');
-                registration = await navigator.serviceWorker.ready;
-            } catch (err) {
-                if (!signal.aborted) disable('Could not start order alerts. Try enabling them again.');
-                return;
-            }
-            if (signal.aborted) return;
-            const activeMessage = 'Order alerts are on while Admin is open.';
-
-            async function poll() {
+        disableDevice = async () => {
+            registration ??= await navigator.serviceWorker.getRegistration('/admin/');
+            const subscription = await registration?.pushManager.getSubscription();
+            if (subscription) {
                 try {
-                    const token = await user.getIdToken();
-                    const response = await fetch(`${apiBaseURL}/api/admin/orders/alerts`, {
-                        headers: { Authorization: `Bearer ${token}` },
-                        cache: 'no-store',
-                        signal
-                    });
-                    if (!response.ok) throw new Error('Could not check order alerts');
-                    const ids = await response.json();
-                    if (signal.aborted) return;
-                    const newOrders = seen ? ids.filter(id => !seen.has(id)) : [];
-                    if (newOrders.length > 0) {
-                        await registration.showNotification('The Ethnic Touch', {
-                            body: newOrders.length === 1 ? 'New confirmed order. Tap to open Admin.' : `${newOrders.length} new confirmed orders. Tap to open Admin.`,
-                            icon: '/favicon-192x192.png',
-                            tag: 'admin-order-alerts'
-                        });
-                    }
-                    if (!signal.aborted) {
-                        seen = new Set(ids);
-                        status.textContent = activeMessage;
-                    }
-                } catch {
-                    if (!signal.aborted) status.textContent = 'Could not check order alerts. Retrying…';
-                } finally {
-                    if (!signal.aborted) timer = setTimeout(poll, 30000);
+                    await request('DELETE', { endpoint: subscription.endpoint });
+                } catch (error) {
+                    if (!await subscription.unsubscribe()) throw error;
                 }
+                await subscription.unsubscribe().catch(() => {});
             }
+            localStorage.setItem(key, 'off');
+        };
 
-            await poll();
-        }
-
-        button.hidden = false;
-        button.style.display = '';
-        button.textContent = 'Enable order alerts';
-        button.onclick = async () => {
-            if (localStorage.getItem(key) === 'on') {
-                disable('Order alerts are off.');
+        try {
+            const config = await (await request('GET')).json();
+            if (controller.signal.aborted) return;
+            publicKey = config.publicKey;
+            if (!publicKey) {
+                status.textContent = 'Order notifications are waiting for server setup.';
                 return;
             }
+            registration = await navigator.serviceWorker.register('/admin/order-alerts-worker.js');
+            registration = await navigator.serviceWorker.ready;
+            if (controller.signal.aborted) return;
+        } catch {
+            if (!controller.signal.aborted) status.textContent = 'Could not prepare order notifications. Reopen Admin to try again.';
+            return;
+        }
+
+        let enrolled = false;
+        try {
+            enrolled = Notification.permission === 'granted' &&
+                localStorage.getItem(key) === 'on' && Boolean(await registration.pushManager.getSubscription());
+        } catch {
+            status.textContent = 'Could not read this device’s notification settings.';
+            return;
+        }
+        if (controller.signal.aborted) return;
+
+        function render() {
+            toggle.textContent = enrolled ? 'Turn off alerts' : 'Enable alerts';
+            toggle.disabled = Notification.permission === 'denied';
+            status.textContent = enrolled ? 'This device can receive alerts when Admin is closed.' :
+                Notification.permission === 'denied' ? 'Allow notifications in your device or browser settings, then reopen Admin.' :
+                    'Get an alert on this device when a new order is confirmed.';
+        }
+
+        toggle.onclick = () => updating = (async () => {
+            toggle.disabled = true;
             try {
-                const permission = await Notification.requestPermission();
-                if (button.onclick !== toggleAlerts) return;
-                if (permission !== 'granted') {
-                    status.textContent = 'Allow notifications in your browser to receive order alerts.';
-                    return;
+                if (enrolled) {
+                    await disableDevice();
+                    enrolled = false;
+                } else {
+                    const permission = await Notification.requestPermission();
+                    if (controller.signal.aborted) return;
+                    if (permission === 'granted') {
+                        const subscription = await registration.pushManager.subscribe({
+                            userVisibleOnly: true, applicationServerKey: publicKey
+                        });
+                        await request('PUT', subscription);
+                        localStorage.setItem(key, 'on');
+                        enrolled = true;
+                    }
                 }
-                localStorage.setItem(key, 'on');
-                await start();
+                if (!controller.signal.aborted) render();
             } catch {
-                if (button.onclick === toggleAlerts) disable('Could not enable order alerts.');
+                if (!controller.signal.aborted) {
+                    render();
+                    status.textContent = 'Could not update alerts. Please try again.';
+                }
             }
-        };
-        const toggleAlerts = button.onclick;
-        if (Notification.permission === 'granted' && localStorage.getItem(key) === 'on') {
-            start();
-        } else {
-            localStorage.removeItem(key);
+        })();
+
+        render();
+        if (!localStorage.getItem(key) && Notification.permission !== 'denied') {
+            localStorage.setItem(key, 'off');
+            if (!dialog.open) dialog.showModal();
         }
     };
 })();

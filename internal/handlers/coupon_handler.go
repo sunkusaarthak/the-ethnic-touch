@@ -35,7 +35,7 @@ func (h *CouponHandler) HandleValidateCoupon(w http.ResponseWriter, r *http.Requ
 		Items      []models.CartItemInfo `json:"items"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte(`{"error":"Invalid request payload"}`))
@@ -50,7 +50,7 @@ func (h *CouponHandler) HandleValidateCoupon(w http.ResponseWriter, r *http.Requ
 		total = req.Subtotal
 	}
 
-	reqUserID := r.Header.Get("X-User-Id")
+	reqUserID := middleware.CustomerFromContext(r.Context()).UID
 	coupon, discountAmt, err := h.svc.ValidateCoupon(req.Code, total, req.Items, reqUserID)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -61,7 +61,7 @@ func (h *CouponHandler) HandleValidateCoupon(w http.ResponseWriter, r *http.Requ
 
 	resp := map[string]interface{}{
 		"valid":          true,
-		"coupon":         coupon,
+		"coupon":         map[string]any{"code": coupon.Code, "type": coupon.Type, "value": coupon.Value},
 		"discountAmount": discountAmt,
 	}
 
@@ -76,14 +76,25 @@ func (h *CouponHandler) HandleAdminCoupons(w http.ResponseWriter, r *http.Reques
 			http.Error(w, utils.FormatError(err), http.StatusInternalServerError)
 			return
 		}
+		type adminCoupon struct {
+			models.Coupon
+			Available bool `json:"available"`
+		}
+		now := time.Now()
+		response := make([]adminCoupon, 0, len(coupons))
+		for _, coupon := range coupons {
+			response = append(response, adminCoupon{
+				Coupon: coupon, Available: coupon.IsActive && service.CouponAvailability(&coupon, now) == nil,
+			})
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(coupons)
+		json.NewEncoder(w).Encode(response)
 	} else if r.Method == http.MethodPost {
 		var req struct {
 			models.Coupon
 			IsActive *bool `json:"isActive"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 			http.Error(w, "Invalid payload", http.StatusBadRequest)
 			return
 		}
@@ -160,7 +171,7 @@ func (h *CouponHandler) HandleUserCoupons(w http.ResponseWriter, r *http.Request
 		if strings.HasPrefix(c.ID, models.OrderGiftCouponIDPrefix) {
 			continue
 		}
-		if c.IsActive && (c.UserID == "" || c.UserID == reqUserID) {
+		if c.IsActive && (c.UserID == "" || c.UserID == reqUserID) && service.CouponAvailability(&c, time.Now()) == nil {
 			userCoupons = append(userCoupons, map[string]interface{}{
 				"id":         c.ID,
 				"code":       c.Code,
@@ -175,8 +186,48 @@ func (h *CouponHandler) HandleUserCoupons(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(userCoupons)
+}
+
+// HandlePublicOffers returns public active coupons (plus user-owned coupons if authenticated), excluding private gift coupons.
+func (h *CouponHandler) HandlePublicOffers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	identity := middleware.CustomerFromContext(r.Context())
+	verifiedUID := ""
+	if identity.EmailVerified {
+		verifiedUID = identity.UID
+	}
+	coupons, err := h.svc.GetAllCoupons()
+	if err != nil {
+		http.Error(w, utils.FormatError(err), http.StatusInternalServerError)
+		return
+	}
+	offers := make([]map[string]interface{}, 0)
+	now := time.Now()
+	for _, c := range coupons {
+		if strings.HasPrefix(c.ID, models.OrderGiftCouponIDPrefix) {
+			continue
+		}
+		allowedOwner := c.UserID == "" || (verifiedUID != "" && c.UserID == verifiedUID)
+		if c.IsActive && allowedOwner && service.CouponAvailability(&c, now) == nil {
+			offers = append(offers, map[string]interface{}{
+				"id":         c.ID,
+				"code":       c.Code,
+				"type":       c.Type,
+				"value":      c.Value,
+				"minOrder":   c.MinOrder,
+				"expiryDate": c.ExpiryDate,
+			})
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(offers)
 }
 
 func (h *CouponHandler) HandleGetGiftTiers(w http.ResponseWriter, r *http.Request) {

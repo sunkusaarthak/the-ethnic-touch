@@ -1,3 +1,4 @@
+import { openCookieSettings } from '../utils/cookieChoice';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, BrowserRouter } from 'react-router-dom';
 
@@ -17,6 +18,7 @@ const Footer = () => (
                 <Link to="/about" style={{ color: 'var(--color-primary)', textDecoration: 'none', fontSize: '0.95rem' }}>About Us</Link>
                 <Link to="/contact" style={{ color: 'var(--color-primary)', textDecoration: 'none', fontSize: '0.95rem' }}>Contact Us</Link>
                 <Link to="/blog" style={{ color: 'var(--color-primary)', textDecoration: 'none', fontSize: '0.95rem' }}>Style Journal</Link>
+                <button type="button" className="store-cookie-settings" onClick={openCookieSettings}>Cookie settings</button>
                 <Link to="/privacy-policy" style={{ color: 'var(--color-primary)', textDecoration: 'none', fontSize: '0.95rem' }}>Privacy Policy</Link>
                 <a href="https://share.google/eSxLvWitpLTqdQkn3" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-primary)', textDecoration: 'none', fontSize: '0.95rem' }}>Hyderabad Store</a>
             </div>

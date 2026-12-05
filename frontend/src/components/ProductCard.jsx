@@ -2,7 +2,7 @@ import React, { useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import ImageWithSkeleton from './ImageWithSkeleton';
 import { createProductSlug } from '../utils/slugHelper';
-import { saleProduct, useSale } from '../context/SaleContext';
+import { productDiscountPercent, saleProduct, useSale } from '../context/SaleContext';
 
 /**
  * Silently preloads a list of image URLs into the browser cache
@@ -19,6 +19,7 @@ function prefetchImages(urls = []) {
 const RenderProductCard = ({ product: baseProduct, wishlist, toggleWishlist, index = 99 }) => {
     const { sale } = useSale();
     const product = saleProduct(baseProduct, sale);
+    const discountPercent = productDiscountPercent(product);
     const isWished = wishlist.some(item => item.id === product.id);
     const slug = createProductSlug(product.name);
 
@@ -60,6 +61,9 @@ const RenderProductCard = ({ product: baseProduct, wishlist, toggleWishlist, ind
         >
             <Link to={`/product/${product.id}/${slug}`} className="product-card" style={{ display: 'block' }}>
                 <div className="product-image-container">
+                    {discountPercent > 0 && (
+                        <span className="product-discount-badge">{discountPercent}% OFF</span>
+                    )}
                     <ImageWithSkeleton
                         src={optimizedImageUrl}
                         alt={`${product.name} - Premium ${product.category || 'Kurti'} by The Ethnic Touch`}
@@ -75,21 +79,24 @@ const RenderProductCard = ({ product: baseProduct, wishlist, toggleWishlist, ind
                         
                         <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
                             {product.isPreorder && (
-                                <span style={{ fontSize: '0.65rem', background: '#f3e8ff', color: '#7e22ce', padding: '2px 8px', borderRadius: '4px', fontWeight: '700', letterSpacing: '0.5px' }}>PREORDER</span>
+                                <span style={{ fontSize: '0.65rem', background: '#f3e8ff', color: '#6b21a8', padding: '2px 8px', borderRadius: '4px', fontWeight: '700', letterSpacing: '0.5px' }}>PREORDER</span>
                             )}
                             {product.isNewArrival && (
-                                <span style={{ fontSize: '0.65rem', background: '#faeedd', color: '#9c6c40', padding: '2px 8px', borderRadius: '4px', fontWeight: '600' }}>New</span>
+                                <span style={{ fontSize: '0.65rem', background: '#faeedd', color: '#6E4221', padding: '2px 8px', borderRadius: '4px', fontWeight: '600' }}>New</span>
                             )}
                             {product.isBestSeller && (
-                                <span style={{ fontSize: '0.65rem', background: '#e8f5e9', color: '#2e7d32', padding: '2px 8px', borderRadius: '4px', fontWeight: '600' }}>Best Seller</span>
+                                <span style={{ fontSize: '0.65rem', background: '#e8f5e9', color: '#1b5e20', padding: '2px 8px', borderRadius: '4px', fontWeight: '600' }}>Best Seller</span>
                             )}
                         </div>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
-                        <div className="product-price">₹{product.price.toLocaleString('en-IN')}</div>
-                        {product.originalPrice > product.price && (
-                            <div style={{ textDecoration: 'line-through', color: '#999', fontSize: '0.8rem', marginTop: '2px' }}>
-                                ₹{product.originalPrice.toLocaleString('en-IN')}
+                    <div className="product-price-row">
+                        <div className="product-price">₹{Number(product.price).toLocaleString('en-IN')}</div>
+                        {discountPercent > 0 && (
+                            <div className="product-offer-meta">
+                                <del className="product-original-price">
+                                    ₹{Number(product.originalPrice).toLocaleString('en-IN')}
+                                </del>
+                                <span className="product-discount-tag">{discountPercent}% OFF</span>
                             </div>
                         )}
                     </div>

@@ -3,8 +3,10 @@ import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, Bro
 import Cart from './Cart';
 import Shop from './Shop';
 import SizeSelectionModal from '../components/SizeSelectionModal';
+import { productDiscountPercent, saleProduct, useSale } from '../context/SaleContext';
 
 const WishlistPage = ({ wishlist, toggleWishlist, addToCart }) => {
+    const { sale } = useSale();
     const [modalProduct, setModalProduct] = useState(null);
     const [modalSelectedSize, setModalSelectedSize] = useState('');
 
@@ -39,7 +41,9 @@ const WishlistPage = ({ wishlist, toggleWishlist, addToCart }) => {
                 </div>
             ) : (
                 <div className="product-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '1.25rem' }}>
-                    {wishlist.map(p => {
+                    {wishlist.map(raw => {
+                        const p = saleProduct(raw, sale);
+                        const discountPercent = productDiscountPercent(p);
                         const handleQuickAddToCart = (e) => {
                             e.preventDefault();
                             if (p.sizes && p.sizes.length > 0) {
@@ -55,6 +59,9 @@ const WishlistPage = ({ wishlist, toggleWishlist, addToCart }) => {
                                 <div className="product-card" style={{ padding: '0.65rem' }}>
                                     <Link to={`/product/${p.id}/${p.name ? p.name.toLowerCase().replace(/[\s\/]+/g, '-') : ''}`} style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
                                         <div className="product-image-container" style={{ position: 'relative', borderRadius: '8px', overflow: 'hidden' }}>
+                                            {discountPercent > 0 && (
+                                                <span className="product-discount-badge">{discountPercent}% OFF</span>
+                                            )}
                                             <div className="wishlist-heart-btn active" onClick={(e) => {
                                                 e.preventDefault();
                                                 e.stopPropagation();
@@ -67,7 +74,15 @@ const WishlistPage = ({ wishlist, toggleWishlist, addToCart }) => {
                                         <div className="product-info" style={{ marginTop: '0.6rem', marginBottom: '0.75rem' }}>
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                                 <h3 className="product-name" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.88rem', margin: '0 0 0.2rem' }}>{p.name}</h3>
-                                                <div className="product-price" style={{ fontSize: '0.9rem', fontWeight: '600' }}>₹{p.price.toLocaleString('en-IN')}</div>
+                                                <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '6px' }}>
+                                                    <div className="product-price" style={{ fontSize: '0.9rem', fontWeight: '700' }}>₹{Number(p.price).toLocaleString('en-IN')}</div>
+                                                    {discountPercent > 0 && (
+                                                        <>
+                                                            <del className="product-original-price">₹{Number(p.originalPrice).toLocaleString('en-IN')}</del>
+                                                            <span className="product-discount-tag">{discountPercent}% OFF</span>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </div>
                                         </div>
                                     </Link>
@@ -78,6 +93,9 @@ const WishlistPage = ({ wishlist, toggleWishlist, addToCart }) => {
                                     >
                                         Add to Cart
                                     </button>
+                                    {!p.isPreorder && p.sizes?.length > 0 && (p.stock <= 0 ||
+                                        (Object.keys(p.sizesStock || {}).length > 0 && p.sizes.some(size => !(p.sizesStock[size] > 0)))) &&
+                                        <Link to={`/product/${encodeURIComponent(p.id)}#stock-alert`} style={{ display: 'inline-block', marginTop: '0.55rem', fontSize: 'var(--font-size-xs)', fontWeight: 500 }}>Check size alerts</Link>}
                                 </div>
                             </div>
                         );

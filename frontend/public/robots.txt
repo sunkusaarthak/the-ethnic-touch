@@ -11,5 +11,7 @@ Disallow: /cart
 Disallow: /profile
 Disallow: /complete-profile
 Disallow: /api/
+Allow: /api/share/product/
+Allow: /api/og-image/
 
 Sitemap: https://www.theethnictouch.com/sitemap.xml

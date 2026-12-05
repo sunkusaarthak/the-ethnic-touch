@@ -23,8 +23,16 @@ type CartItemInfo struct {
 	Name      string  `json:"name"`
 }
 
+// OrderListScope limits customer reads to a verified UID. Staff may filter by email.
+type OrderListScope struct {
+	UserID string
+	Email  string
+}
+
 // Order represents a customer purchase
 type Order struct {
+	CheckoutUserID         string          `json:"-"`
+	CheckoutFingerprint    string          `json:"-"`
 	ID                     string          `json:"id"`
 	CustomerEmail          string          `json:"customerEmail"`
 	TotalAmount            float64         `json:"totalAmount"`
@@ -38,6 +46,7 @@ type Order struct {
 	TrackingStatus         string          `json:"trackingStatus,omitempty"`
 	TrackingEvents         []ShipmentEvent `json:"trackingEvents,omitempty"`
 	SpinTicketsAwarded     int             `json:"spinTicketsAwarded,omitempty"`
+	ReviewSpinStatus       string          `json:"reviewSpinStatus,omitempty"`
 	EarnedCoupon           string          `json:"earnedCoupon,omitempty"`
 	ShippedAt              string          `json:"shippedAt"`
 	DispatchStartedAt      *time.Time      `json:"dispatchStartedAt,omitempty"`
@@ -68,6 +77,7 @@ type ShipmentEvent struct {
 
 // OrderCreateRequest represents storefront payload to initiate booking
 type OrderCreateRequest struct {
+	AttemptID          string `json:"attemptId,omitempty"`
 	ExpectedTotalPaise *int64 `json:"expectedTotalPaise,omitempty"`
 	CustomerEmail      string `json:"customerEmail"`
 	UserID             string `json:"userId"`
@@ -87,6 +97,17 @@ type OrderCreateRequest struct {
 		Quantity  int    `json:"quantity"`
 		Size      string `json:"size"`
 	} `json:"items"`
+}
+
+// OrderAddressUpdateRequest updates recipient and street address on an order post-checkout.
+type OrderAddressUpdateRequest struct {
+	ShippingName    string `json:"shippingName"`
+	ShippingPhone   string `json:"shippingPhone"`
+	ShippingAddress string `json:"shippingAddress"`
+	Landmark        string `json:"landmark"`
+	ShippingCity    string `json:"shippingCity"`
+	ShippingState   string `json:"shippingState"`
+	SaveToProfile   bool   `json:"saveToProfile"`
 }
 
 // OrderVerifyRequest represents storefront verification cargo

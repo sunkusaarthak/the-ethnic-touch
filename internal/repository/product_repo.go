@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -10,6 +11,8 @@ import (
 
 	"ethnictouch/internal/models"
 )
+
+var ErrProductNotFound = errors.New("product not found")
 
 type ProductRepository interface {
 	GetProducts(filters map[string]string) ([]models.Product, map[string]interface{}, error)
@@ -253,7 +256,7 @@ func (r *postgresProductRepo) GetProducts(filters map[string]string) ([]models.P
 			COALESCE(p.sleeve_type, ''), COALESCE(p.neck_type, ''), COALESCE(p.pattern, ''), 
 			COALESCE(p.occasion, ''), COALESCE(p.sku, ''), COALESCE(p.tags, ''), 
 			COALESCE(p.original_price, 0), p.is_new_arrival, p.is_best_seller, p.is_featured, COALESCE(p.is_preorder, FALSE), 
-			COALESCE(p.created_at, ''),
+			COALESCE(p.created_at, ''), p.fit,
 			COALESCE(r.avg_rating, 0.0) as avg_rating,
 			COALESCE(r.review_count, 0) as review_count
 		FROM products p
@@ -332,12 +335,13 @@ func (r *postgresProductRepo) GetProducts(filters map[string]string) ([]models.P
 		var p models.Product
 		var sizesStr string
 		var sizesStockStr string
+		var fit []byte
 		if err := rows.Scan(
 			&p.ID, &p.Name, &p.Description, &p.Price, &p.ImageURL, &p.Stock, &p.Category,
 			&sizesStr, &sizesStockStr,
 			&p.Collection, &p.Fabric, &p.Color, &p.SleeveType, &p.NeckType, &p.Pattern,
 			&p.Occasion, &p.SKU, &p.Tags, &p.OriginalPrice, &p.IsNewArrival, &p.IsBestSeller,
-			&p.IsFeatured, &p.IsPreorder, &p.CreatedAt, &p.AvgRating, &p.ReviewCount,
+			&p.IsFeatured, &p.IsPreorder, &p.CreatedAt, &fit, &p.AvgRating, &p.ReviewCount,
 		); err != nil {
 			return nil, nil, err
 		}
@@ -345,6 +349,9 @@ func (r *postgresProductRepo) GetProducts(filters map[string]string) ([]models.P
 			p.Sizes = strings.Split(sizesStr, ",")
 		} else {
 			p.Sizes = []string{}
+		}
+		if err := json.Unmarshal(fit, &p.Fit); err != nil {
+			return nil, nil, err
 		}
 		p.SizesStock = map[string]int{}
 		if sizesStockStr != "" {
@@ -385,6 +392,10 @@ func (r *postgresProductRepo) GetProducts(filters map[string]string) ([]models.P
 }
 
 func (r *postgresProductRepo) CreateProduct(p *models.Product) error {
+	fit, err := json.Marshal(p.Fit)
+	if err != nil {
+		return err
+	}
 	sizesStr := strings.Join(p.Sizes, ",")
 	sizesStockBytes, _ := json.Marshal(p.SizesStock)
 	sizesStockStr := string(sizesStockBytes)
@@ -400,15 +411,15 @@ func (r *postgresProductRepo) CreateProduct(p *models.Product) error {
 		p.Stock = totalStock
 	}
 
-	_, err := r.db.Exec(`
+	_, err = r.db.Exec(`
 		INSERT INTO products (
 			id, name, description, price, image_url, sizes, sizes_stock, stock, category,
 			collection, fabric, color, sleeve_type, neck_type, pattern, occasion,
-			sku, tags, original_price, is_new_arrival, is_best_seller, is_featured, is_preorder, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+			sku, tags, original_price, is_new_arrival, is_best_seller, is_featured, is_preorder, created_at, fit
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25::jsonb)`,
 		p.ID, p.Name, p.Description, p.Price, p.ImageURL, sizesStr, sizesStockStr, p.Stock, p.Category,
 		p.Collection, p.Fabric, p.Color, p.SleeveType, p.NeckType, p.Pattern, p.Occasion,
-		p.SKU, p.Tags, p.OriginalPrice, p.IsNewArrival, p.IsBestSeller, p.IsFeatured, p.IsPreorder, p.CreatedAt)
+		p.SKU, p.Tags, p.OriginalPrice, p.IsNewArrival, p.IsBestSeller, p.IsFeatured, p.IsPreorder, p.CreatedAt, string(fit))
 	if err != nil {
 		return err
 	}
@@ -428,6 +439,10 @@ func (r *postgresProductRepo) CreateProduct(p *models.Product) error {
 }
 
 func (r *postgresProductRepo) UpdateProduct(p *models.Product) error {
+	fit, err := json.Marshal(p.Fit)
+	if err != nil {
+		return err
+	}
 	sizesStr := strings.Join(p.Sizes, ",")
 	sizesStockBytes, _ := json.Marshal(p.SizesStock)
 	sizesStockStr := string(sizesStockBytes)
@@ -443,17 +458,17 @@ func (r *postgresProductRepo) UpdateProduct(p *models.Product) error {
 		p.Stock = totalStock
 	}
 
-	_, err := r.db.Exec(`
+	_, err = r.db.Exec(`
 		UPDATE products SET 
 			name = $1, description = $2, price = $3, image_url = $4, sizes = $5, sizes_stock = $6, stock = $7, 
 			category = $8, collection = $9, fabric = $10, color = $11, sleeve_type = $12, neck_type = $13, 
 			pattern = $14, occasion = $15, sku = $16, tags = $17, original_price = $18, is_new_arrival = $19, 
-			is_best_seller = $20, is_featured = $21, is_preorder = $22
+			is_best_seller = $20, is_featured = $21, is_preorder = $22, fit = COALESCE(NULLIF($24::jsonb, 'null'::jsonb), fit)
 		WHERE id = $23`,
 		p.Name, p.Description, p.Price, p.ImageURL, sizesStr, sizesStockStr, p.Stock,
 		p.Category, p.Collection, p.Fabric, p.Color, p.SleeveType, p.NeckType,
 		p.Pattern, p.Occasion, p.SKU, p.Tags, p.OriginalPrice, p.IsNewArrival,
-		p.IsBestSeller, p.IsFeatured, p.IsPreorder, p.ID)
+		p.IsBestSeller, p.IsFeatured, p.IsPreorder, p.ID, string(fit))
 	if err != nil {
 		return fmt.Errorf("failed to update product: %w", err)
 	}
@@ -481,24 +496,36 @@ func (r *postgresProductRepo) UpdateProduct(p *models.Product) error {
 	return nil
 }
 
-func (r *postgresProductRepo) DeleteProduct(id string) error {
-	// First, remove the foreign key reference from historical order items 
-	// (so we don't break past orders that purchased this product)
-	_, err := r.db.Exec("UPDATE order_items SET product_id = NULL WHERE product_id = $1", id)
-	if err != nil {
-		return fmt.Errorf("failed to detach product from order items: %w", err)
-	}
+var ErrProductHasOrders = errors.New("This product is linked to orders and cannot be deleted")
 
-	// Now we can safely delete the product (cascade will handle images, reviews, etc.)
-	_, err = r.db.Exec("DELETE FROM products WHERE id = $1", id)
+func (r *postgresProductRepo) DeleteProduct(id string) error {
+	tx, err := r.db.Begin()
 	if err != nil {
-		return fmt.Errorf("failed to delete product: %w", err)
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	var lockedID string
+	if err := tx.QueryRow("SELECT id FROM products WHERE id=$1 FOR UPDATE", id).Scan(&lockedID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var referenced bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM order_items WHERE product_id=$1)", lockedID).Scan(&referenced); err != nil {
+		return err
+	}
+	if referenced {
+		return ErrProductHasOrders
+	}
+	if _, err := tx.Exec("DELETE FROM products WHERE id=$1", lockedID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *postgresProductRepo) GetReviews(productID string) ([]models.ProductReview, error) {
-	rows, err := r.db.Query("SELECT id, user_name, user_email, rating, comment, created_at FROM product_reviews WHERE product_id = $1 ORDER BY created_at DESC", productID)
+	rows, err := r.db.Query("SELECT id, user_name, user_email, rating, comment, created_at, fit, (reviewer_uid <> '' AND EXISTS (SELECT 1 FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.checkout_user_id=product_reviews.reviewer_uid AND i.product_id=product_reviews.product_id AND o.status IN ('delivered','picked_up','COLLECTED'))) FROM product_reviews WHERE product_id = $1 ORDER BY created_at DESC", productID)
 	if err != nil {
 		return nil, err
 	}
@@ -507,17 +534,21 @@ func (r *postgresProductRepo) GetReviews(productID string) ([]models.ProductRevi
 	var reviews []models.ProductReview
 	for rows.Next() {
 		var rev models.ProductReview
-		if err := rows.Scan(&rev.ID, &rev.UserName, &rev.UserEmail, &rev.Rating, &rev.Comment, &rev.CreatedAt); err == nil {
-			rev.ProductID = productID
-			reviews = append(reviews, rev)
+		if err := rows.Scan(&rev.ID, &rev.UserName, &rev.UserEmail, &rev.Rating, &rev.Comment, &rev.CreatedAt, &rev.Fit, &rev.VerifiedPurchase); err != nil {
+			return nil, fmt.Errorf("scan product review: %w", err)
 		}
+		rev.ProductID = productID
+		reviews = append(reviews, rev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read product reviews: %w", err)
 	}
 	return reviews, nil
 }
 
 func (r *postgresProductRepo) CreateReview(rev *models.ProductReview) error {
-	return r.db.QueryRow("INSERT INTO product_reviews (product_id, user_name, user_email, rating, comment, created_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-		rev.ProductID, rev.UserName, rev.UserEmail, rev.Rating, rev.Comment, rev.CreatedAt).Scan(&rev.ID)
+	return r.db.QueryRow("INSERT INTO product_reviews (product_id, user_name, user_email, rating, comment, created_at, fit, reviewer_uid) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, (reviewer_uid <> '' AND EXISTS (SELECT 1 FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.checkout_user_id=product_reviews.reviewer_uid AND i.product_id=product_reviews.product_id AND o.status IN ('delivered','picked_up','COLLECTED')))",
+		rev.ProductID, rev.UserName, rev.UserEmail, rev.Rating, rev.Comment, rev.CreatedAt, rev.Fit, rev.ReviewerUID).Scan(&rev.ID, &rev.VerifiedPurchase)
 }
 
 func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error) {
@@ -528,7 +559,7 @@ func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error)
 			p.sizes, p.sizes_stock,
 			p.collection, p.fabric, p.color, p.sleeve_type, p.neck_type, p.pattern, 
 			p.occasion, p.sku, p.tags, p.original_price, p.is_new_arrival, p.is_best_seller, 
-			p.is_featured, COALESCE(p.is_preorder, FALSE), p.created_at,
+			p.is_featured, COALESCE(p.is_preorder, FALSE), p.created_at, p.fit,
 			COALESCE(r.avg_rating, 0.0) as avg_rating, 
 			COALESCE(r.review_count, 0) as review_count
 		FROM products p
@@ -538,42 +569,46 @@ func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error)
 		) r ON p.id = r.product_id
 		WHERE p.id = $1
 	`
-	
+
 	var p models.Product
 	var sizesStr string
 	var sizesStockStr string
-	
+	var fit []byte
+
 	err := r.db.QueryRow(query, id).Scan(
 		&p.ID, &p.Name, &p.Description, &p.Price, &p.ImageURL, &p.Stock, &p.Category,
 		&sizesStr, &sizesStockStr,
 		&p.Collection, &p.Fabric, &p.Color, &p.SleeveType, &p.NeckType, &p.Pattern,
 		&p.Occasion, &p.SKU, &p.Tags, &p.OriginalPrice, &p.IsNewArrival, &p.IsBestSeller,
-		&p.IsFeatured, &p.IsPreorder, &p.CreatedAt, &p.AvgRating, &p.ReviewCount,
+		&p.IsFeatured, &p.IsPreorder, &p.CreatedAt, &fit, &p.AvgRating, &p.ReviewCount,
 	)
-	
+
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("product not found")
+			return nil, ErrProductNotFound
 		}
 		return nil, err
 	}
-	
+
 	if sizesStr != "" {
 		p.Sizes = strings.Split(sizesStr, ",")
 	} else {
 		p.Sizes = []string{}
 	}
-	
+
+	if err := json.Unmarshal(fit, &p.Fit); err != nil {
+		return nil, err
+	}
 	p.SizesStock = map[string]int{}
 	if sizesStockStr != "" {
 		json.Unmarshal([]byte(sizesStockStr), &p.SizesStock)
 	}
-	
+
 	p.GalleryImages = []string{}
 	if p.ImageURL != "" {
 		p.GalleryImages = append(p.GalleryImages, p.ImageURL)
 	}
-	
+
 	imgRows, err := r.db.Query("SELECT image_url FROM product_images WHERE product_id = $1", p.ID)
 	if err == nil {
 		for imgRows.Next() {
@@ -584,7 +619,6 @@ func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error)
 		}
 		imgRows.Close()
 	}
-	
+
 	return &p, nil
 }
-

@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, BrowserRouter } from 'react-router-dom';
 import CopyButton from '../components/CopyButton';
+import OrderRatingCard from '../components/OrderRatingCard';
+import OrderAddressCompletionForm from '../components/OrderAddressCompletionForm';
 import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../utils/apiClient';
 
-const CheckoutSuccess = () => {
+const CheckoutSuccess = ({ reviewBacklog = [], onReviewCompleted, refreshReviewBacklog }) => {
     const location = useLocation();
     const state = location.state || {};
     const {
@@ -31,6 +33,8 @@ const CheckoutSuccess = () => {
     const [statusError, setStatusError] = useState('');
     const [statusRefresh, setStatusRefresh] = useState(0);
     const [cancelling, setCancelling] = useState(false);
+    const [claimedRatingOrder, setClaimedRatingOrder] = useState(null);
+    const [addressJustSaved, setAddressJustSaved] = useState(false);
     const fetchedOrder = loadedOrder?.uid === authUser?.uid && loadedOrder?.order?.id === orderId
         ? loadedOrder.order
         : null;
@@ -95,6 +99,14 @@ const CheckoutSuccess = () => {
         'AWAITING_PICKUP', 'READY_FOR_PICKUP', 'COLLECTED'].includes(orderStatus) ||
         (orderStatus === 'pending_payment' && paymentMethod === 'offline_qr');
     useEffect(() => {
+        if (!confirmed || !orderId) return;
+        try {
+            sessionStorage.setItem(`tet_seen_inline_rating_${orderId}`, '1');
+        } catch { }
+        refreshReviewBacklog?.();
+    }, [confirmed, orderId, fetchedOrder?.reviewSpinStatus, refreshReviewBacklog]);
+
+    useEffect(() => {
         if (!confirmed) return;
         try {
             confetti({
@@ -133,12 +145,14 @@ const CheckoutSuccess = () => {
     if (!confirmed) {
         const pending = orderStatus === 'pending';
         const review = orderStatus === 'payment_review';
+        const refunded = orderStatus === 'refunded';
         const failed = ['cancelled', 'payment_failed'].includes(orderStatus);
-        const title = review ? 'Payment received. Order under review' : failed ? 'Order closed' :
+        const title = review ? 'Payment received. Order under review' : refunded ? 'Order refunded' : failed ? 'Order closed' :
             pending ? 'Waiting for payment confirmation' : 'Order status';
         const redirect = '/checkout-success?orderId=' + encodeURIComponent(orderId);
         const message = authLoading ? 'Loading your account…' : !authUser ? 'Sign in to check this order.' :
             statusError || (review ? 'Your payment was received. Contact the store with your order number before trying again.' :
+                refunded ? 'The full payment was refunded to your original payment method.' :
                 failed ? 'This order is closed. Contact the store if money was deducted.' :
                     pending ? 'If you already paid, check this page again before making another payment.' :
                         'Checking your order details…');
@@ -159,7 +173,7 @@ const CheckoutSuccess = () => {
                 <p>{message}</p>
                 <p>Order {orderId}</p>
                 {!authLoading && !authUser && <Link to={'/auth?redirect=' + encodeURIComponent(redirect)}>Sign in</Link>}
-                {authUser && !failed && <button type="button" onClick={() => setStatusRefresh(x => x + 1)}>Check status again</button>}
+                {authUser && !failed && !refunded && <button type="button" onClick={() => setStatusRefresh(x => x + 1)}>Check status again</button>}
                 {authUser && pending && <p><button type="button" disabled={cancelling} onClick={cancelUnpaidOrder}>Cancel unpaid order</button></p>}
                 {authUser && (review || failed) && <p><Link to="/contact">Contact support</Link></p>}
                 {authUser && failed && <p><Link to="/cart">Return to cart</Link></p>}
@@ -242,13 +256,41 @@ const CheckoutSuccess = () => {
             </h1>
             <p style={{ fontSize: '0.88rem', color: '#6C6863', marginBottom: '1.5rem', padding: '0 0.5rem' }}>Thank you for choosing authentic, handcrafted Jaipur kurtis.</p>
 
+            {confirmed && !isStorePickup && fetchedOrder && !(fetchedOrder.shippingAddress || '').trim() && !addressJustSaved && (
+                <div style={{ marginBottom: '1.5rem' }}>
+                    <OrderAddressCompletionForm
+                        order={fetchedOrder}
+                        onAddressSaved={(updatedOrder) => {
+                            setLoadedOrder({ uid: authUser?.uid, order: updatedOrder });
+                            setAddressJustSaved(true);
+                        }}
+                    />
+                </div>
+            )}
+
+            {addressJustSaved && (
+                <div role="status" style={{
+                    marginBottom: '1.5rem',
+                    padding: '1rem 1.25rem',
+                    borderRadius: '14px',
+                    background: '#EAF7EE',
+                    border: '1.5px solid #B8DFC5',
+                    color: '#165B31',
+                    fontSize: '0.92rem',
+                    fontWeight: 600,
+                    textAlign: 'left',
+                }}>
+                    Delivery address saved! Your order is queued for dispatch to {[fetchedOrder?.shippingAddress, fetchedOrder?.shippingCity, fetchedOrder?.shippingZipCode].filter(Boolean).join(', ')}.
+                </div>
+            )}
+
             <div style={{
-                padding: '1.75rem 1rem 1.5rem',
+                padding: '1.65rem 1.15rem 1.4rem',
                 backgroundColor: '#fff',
-                border: '1.5px solid #E6E4E0',
-                borderRadius: '20px',
-                margin: '1.75rem 0 1.25rem',
-                boxShadow: '0 8px 30px rgba(0,0,0,0.025)',
+                border: '1.5px solid #ece1d6',
+                borderRadius: '18px',
+                margin: '1.25rem 0',
+                boxShadow: '0 8px 26px rgba(45,42,38,0.035)',
                 position: 'relative',
                 boxSizing: 'border-box',
                 maxWidth: '100%'
@@ -258,7 +300,7 @@ const CheckoutSuccess = () => {
                     top: '-12px',
                     left: '50%',
                     transform: 'translateX(-50%)',
-                    background: '#D4A373',
+                    background: 'linear-gradient(135deg, #D4A373 0%, #C49363 100%)',
                     color: '#fff',
                     padding: '4px 16px',
                     borderRadius: '20px',
@@ -267,37 +309,36 @@ const CheckoutSuccess = () => {
                     textTransform: 'uppercase',
                     letterSpacing: '0.08em',
                     whiteSpace: 'nowrap',
-                    zIndex: 2
+                    zIndex: 2,
+                    boxShadow: '0 3px 10px rgba(212, 163, 115, 0.25)'
                 }}>
-                    In-Store Receipt
+                    {isOffline ? 'In-Store Receipt' : isStorePickup ? 'Store Pickup Pass' : 'Order Confirmation'}
                 </div>
 
                 {/* Responsive Order Reference Pill */}
                 <div style={{
                     display: 'inline-flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '0.4rem 0.5rem',
+                    gap: '0.35rem',
                     backgroundColor: '#FAF4EE',
-                    border: '1.5px dashed #D4A373',
-                    borderRadius: '24px',
-                    padding: '0.55rem 0.9rem',
-                    marginTop: '0.6rem',
-                    marginBottom: '1.5rem',
-                    boxShadow: '0 4px 15px rgba(212,163,115,0.06)',
+                    border: '1px dashed #D4A373',
+                    borderRadius: '14px',
+                    padding: '0.7rem 1.1rem',
+                    marginTop: '0.45rem',
+                    marginBottom: '1.25rem',
                     maxWidth: '100%',
-                    boxSizing: 'border-box',
-                    flexWrap: 'wrap'
+                    boxSizing: 'border-box'
                 }}>
-                    <span style={{ fontSize: '0.75rem', color: '#8F5E36', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>Order Reference</span>
-                    <span style={{ color: '#D4A373', opacity: 0.6, display: 'inline-block' }}>|</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <strong style={{ fontSize: 'clamp(0.85rem, 3.8vw, 1.05rem)', fontFamily: 'monospace', color: '#2D2A26', letterSpacing: '0.03em', wordBreak: 'break-all' }}>#{orderId}</strong>
-                        <CopyButton text={orderId} iconOnly={true} style={{ width: '28px', height: '28px', padding: 0, borderRadius: '50%', border: '1px solid #E6D8C8', backgroundColor: '#FFF', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} />
+                    <span style={{ fontSize: '0.7rem', color: '#8F5E36', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Order Reference</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem', maxWidth: '100%', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 'clamp(0.76rem, 3vw, 0.95rem)', fontFamily: 'monospace', color: '#2D2A26', letterSpacing: '0.02em', wordBreak: 'break-word' }}>#{orderId}</strong>
+                        <CopyButton text={orderId} iconOnly={true} style={{ width: '26px', height: '26px', padding: 0, borderRadius: '50%', border: '1px solid #E6D8C8', backgroundColor: '#FFF', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} />
                     </span>
                 </div>
 
-                <p style={{ fontSize: '0.92rem', color: '#5C5854', lineHeight: '1.6', margin: '0 0 1.5rem', padding: '0 0.25rem' }}>
+                <p style={{ fontSize: '0.92rem', color: '#5C5854', lineHeight: '1.6', margin: '0 0 1.25rem', padding: '0 0.25rem' }}>
                     {isOffline
                         ? `Please present the verification pass QR code below at the reception counter to finalize payments of ₹${(amount || 0).toLocaleString('en-IN')} and collect your authentic Jaipuri kurtis.`
                         : isStorePickup
@@ -395,27 +436,27 @@ const CheckoutSuccess = () => {
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                gap: '0.5rem',
+                                gap: '0.45rem',
                                 marginTop: '1rem',
                                 backgroundColor: '#FFF',
                                 border: '1px dashed #D4A373',
-                                borderRadius: '24px',
-                                padding: '0.45rem 1rem',
+                                borderRadius: '14px',
+                                padding: '0.5rem 0.9rem',
                                 maxWidth: '100%',
                                 boxSizing: 'border-box',
                                 flexWrap: 'wrap'
                             }}>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem', maxWidth: '100%', flexWrap: 'wrap' }}>
                                     <strong style={{
-                                        fontSize: 'clamp(0.85rem, 3.8vw, 1.05rem)',
+                                        fontSize: 'clamp(0.72rem, 2.8vw, 0.92rem)',
                                         fontFamily: 'monospace',
                                         color: '#2D2A26',
-                                        letterSpacing: '0.04em',
-                                        wordBreak: 'break-all'
+                                        letterSpacing: '0.02em',
+                                        overflowWrap: 'anywhere'
                                     }}>
                                         #{orderId}
                                     </strong>
-                                    <CopyButton text={orderId} iconOnly={true} style={{ width: '28px', height: '28px', padding: 0, borderRadius: '50%', border: '1px solid #E6D8C8', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} />
+                                    <CopyButton text={orderId} iconOnly={true} style={{ width: '26px', height: '26px', padding: 0, borderRadius: '50%', border: '1px solid #E6D8C8', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} />
                                 </span>
                             </div>
                         </div>
@@ -522,17 +563,55 @@ const CheckoutSuccess = () => {
                 )}
             </div>
 
-            <Link to="/" className="btn btn-primary" style={{
-                padding: '0.85rem 2.2rem',
-                fontSize: '0.95rem',
-                fontWeight: '600',
-                borderRadius: '50px',
-                letterSpacing: '0.02em',
-                boxShadow: '0 6px 20px rgba(45,42,38,0.1)',
-                display: 'inline-block',
-                maxWidth: '100%',
-                boxSizing: 'border-box'
-            }}>Return to Storefront</Link>
+            {(() => {
+                const pendingBacklogOrder = reviewBacklog.find(b => b.orderId === orderId);
+                const fallbackOrder = fetchedOrder && fetchedOrder.reviewSpinStatus !== 'completed' && Array.isArray(fetchedOrder.items) && fetchedOrder.items.length > 0
+                    ? { orderId, items: fetchedOrder.items }
+                    : null;
+                const ratingOrder = pendingBacklogOrder || (claimedRatingOrder?.orderId === orderId ? claimedRatingOrder : null) || fallbackOrder;
+                if (!ratingOrder || !authUser?.emailVerified) return null;
+                return (
+                    <div style={{ margin: '1rem 0 1.5rem' }}>
+                        <OrderRatingCard
+                            key={ratingOrder.orderId}
+                            order={ratingOrder}
+                            authUser={authUser}
+                            onCompleted={(doneOrderId, data) => {
+                                setClaimedRatingOrder(ratingOrder);
+                                onReviewCompleted?.(doneOrderId, data);
+                            }}
+                        />
+                    </div>
+                );
+            })()}
+
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <Link
+                    to={`/profile/orders/${encodeURIComponent(orderId)}`}
+                    style={{
+                        padding: '0.8rem 1.6rem',
+                        fontSize: '0.9rem',
+                        fontWeight: '500',
+                        borderRadius: '50px',
+                        border: '1.5px solid #D4A373',
+                        background: '#fff',
+                        color: '#8F5E36',
+                        textDecoration: 'none',
+                        boxSizing: 'border-box'
+                    }}
+                >
+                    View Order Details
+                </Link>
+                <Link to="/" className="btn btn-primary" style={{
+                    padding: '0.82rem 1.9rem',
+                    fontSize: '0.92rem',
+                    fontWeight: '600',
+                    borderRadius: '50px',
+                    letterSpacing: '0.02em',
+                    display: 'inline-block',
+                    boxSizing: 'border-box'
+                }}>Continue Shopping</Link>
+            </div>
         </div>
     );
 };

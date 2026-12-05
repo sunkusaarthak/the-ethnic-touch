@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"ethnictouch/internal/repository"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -13,17 +16,12 @@ import (
 )
 
 type SpinHandler struct {
-	profileSvc service.ProfileService
-	couponSvc  service.CouponService
-	configSvc  service.ConfigService
+	spin      func(context.Context, string, func(int, *models.SpinWheelStats) *models.Coupon) error
+	configSvc service.ConfigService
 }
 
-func NewSpinHandler(profileSvc service.ProfileService, couponSvc service.CouponService, configSvc service.ConfigService) *SpinHandler {
-	return &SpinHandler{
-		profileSvc: profileSvc,
-		couponSvc:  couponSvc,
-		configSvc:  configSvc,
-	}
+func NewSpinHandler(spin func(context.Context, string, func(int, *models.SpinWheelStats) *models.Coupon) error, configSvc service.ConfigService) *SpinHandler {
+	return &SpinHandler{spin: spin, configSvc: configSvc}
 }
 
 type SpinResponse struct {
@@ -43,36 +41,40 @@ func (h *SpinHandler) HandleSpin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profile, err := h.profileSvc.GetProfile(userID)
-	if err != nil {
-		http.Error(w, "Profile not found", http.StatusNotFound)
-		return
-	}
-
 	config, err := h.configSvc.GetSpinWheelConfig()
-	if err != nil || !config.Enabled {
+	if err != nil || config == nil || !config.Enabled {
 		http.Error(w, "Spin & Win is currently disabled", http.StatusForbidden)
 		return
 	}
 
-	if err := h.profileSvc.ConsumeSpinTicket(userID); err != nil {
-		http.Error(w, "No spins available. Place an order to earn more spins!", http.StatusForbidden)
+	var resp SpinResponse
+	err = h.spin(r.Context(), userID, func(spinCount int, stats *models.SpinWheelStats) *models.Coupon {
+		resp = chooseSpinReward(userID, spinCount == 0, config, stats)
+		return resp.Coupon
+	})
+	if err != nil {
+		if errors.Is(err, repository.ErrNoSpinTickets) {
+			http.Error(w, "No spins available. Place an order to earn more spins!", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "Spin could not be confirmed. Refresh your balance before trying again.", http.StatusServiceUnavailable)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
 
-	isFirstTime := profile.SpinCount == 0
-	stats, _ := h.configSvc.GetSpinWheelStats()
-
+func chooseSpinReward(userID string, isFirstTime bool, config *models.SpinWheelConfig, stats *models.SpinWheelStats) SpinResponse {
 	segmentIndex := -1
 
 	// Check triggers for Free Kurthi
 	triggeredFreeKurthi := false
 	if stats.NewUsersSinceLastKurthi >= config.NewUserKurthiThreshold && config.NewUserKurthiThreshold > 0 {
 		triggeredFreeKurthi = true
-		h.configSvc.ResetNewUserKurthiCounter()
+		stats.NewUsersSinceLastKurthi = 0
 	} else if stats.OrdersSinceLastKurthi >= config.OrderKurthiThreshold && config.OrderKurthiThreshold > 0 {
 		triggeredFreeKurthi = true
-		h.configSvc.ResetOrderKurthiCounter()
+		stats.OrdersSinceLastKurthi = 0
 	}
 
 	if triggeredFreeKurthi {
@@ -103,67 +105,24 @@ func (h *SpinHandler) HandleSpin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var generatedCoupon *models.Coupon
-
-	if segmentIndex == 0 {
-		// Generate 100% off coupon for Kurthi (or a physical coupon as a placeholder)
-		code := fmt.Sprintf("SPIN-FREEKURTHI-%d", rand.Intn(90000)+10000)
-		expiry := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
-		c := &models.Coupon{
-			ID:         fmt.Sprintf("cpn_spin_%d", time.Now().UnixNano()),
-			Code:       code,
-			Type:       "percentage",
-			Value:      100.0,
-			MinOrder:   0,
-			ExpiryDate: expiry,
-			IsActive:   true,
-			UsageLimit: 1,
-			UsedCount:  0,
-			UserID:     userID,
+	response := SpinResponse{SegmentIndex: segmentIndex}
+	var prefix string
+	var discount float64
+	switch segmentIndex {
+	case 0:
+		prefix, discount = "SPIN-FREEKURTHI", 100
+	case 1, 2:
+		discount = float64(segmentIndex * 5)
+		prefix = fmt.Sprintf("SPIN-%dOFF", int(discount))
+		if !isFirstTime {
+			prefix = fmt.Sprintf("SPIN-KURTHI-%dOFF", int(discount))
 		}
-		if err := h.couponSvc.CreateCoupon(c); err == nil {
-			generatedCoupon = c
-		}
-	} else if segmentIndex == 1 || segmentIndex == 2 {
-		// Create a coupon
-		var discount float64
-		if segmentIndex == 1 {
-			discount = 5.0
-		} else {
-			discount = 10.0
-		}
-
-		var code string
-		if isFirstTime {
-			code = fmt.Sprintf("SPIN-%dOFF-%d", int(discount), rand.Intn(90000)+10000)
-		} else {
-			code = fmt.Sprintf("SPIN-KURTHI-%dOFF-%d", int(discount), rand.Intn(90000)+10000)
-		}
-		expiry := time.Now().AddDate(0, 0, 7).Format("2006-01-02") // 7 days expiry
-
-		c := &models.Coupon{
-			ID:         fmt.Sprintf("cpn_spin_%d", time.Now().UnixNano()),
-			Code:       code,
-			Type:       "percentage",
-			Value:      discount,
-			MinOrder:   0,
-			ExpiryDate: expiry,
-			IsActive:   true,
-			UsageLimit: 1,
-			UsedCount:  0,
-			UserID:     userID,
-		}
-
-		if err := h.couponSvc.CreateCoupon(c); err == nil {
-			generatedCoupon = c
-		}
+	default:
+		return response
 	}
-
-	resp := SpinResponse{
-		SegmentIndex: segmentIndex,
-		Coupon:       generatedCoupon,
+	response.Coupon = &models.Coupon{
+		Code: prefix, Type: "percentage", Value: discount, UsageLimit: 1,
+		UserID: userID, IsActive: true, ExpiryDate: time.Now().AddDate(0, 0, 7).Format(time.RFC3339),
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	return response
 }

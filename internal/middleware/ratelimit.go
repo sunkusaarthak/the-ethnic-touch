@@ -2,7 +2,10 @@ package middleware
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -14,11 +17,12 @@ type ipVisitor struct {
 }
 
 type RateLimiter struct {
-	mu         sync.Mutex
-	visitors   map[string]*ipVisitor
-	rate       int           // Max requests per window
-	window     time.Duration // Time window duration
+	mu              sync.Mutex
+	visitors        map[string]*ipVisitor
+	rate            int           // Max requests per window
+	window          time.Duration // Time window duration
 	cleanupInterval time.Duration
+	trustedProxies  []netip.Prefix
 }
 
 func NewRateLimiter(rate int, window time.Duration) *RateLimiter {
@@ -27,6 +31,11 @@ func NewRateLimiter(rate int, window time.Duration) *RateLimiter {
 		rate:            rate,
 		window:          window,
 		cleanupInterval: 10 * time.Minute,
+	}
+	for _, value := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
+		if prefix, err := netip.ParsePrefix(strings.TrimSpace(value)); err == nil {
+			rl.trustedProxies = append(rl.trustedProxies, prefix)
+		}
 	}
 
 	go rl.cleanupLoop()
@@ -48,20 +57,31 @@ func (rl *RateLimiter) cleanupLoop() {
 }
 
 func (rl *RateLimiter) getClientIP(r *http.Request) string {
-	forwarded := r.Header.Get("X-Forwarded-For")
-	if forwarded != "" {
-		parts := strings.Split(forwarded, ",")
-		return strings.TrimSpace(parts[0])
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
 	}
-	realIP := r.Header.Get("X-Real-IP")
-	if realIP != "" {
-		return strings.TrimSpace(realIP)
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
 	}
-	ip := r.RemoteAddr
-	if idx := strings.LastIndex(ip, ":"); idx != -1 {
-		return ip[:idx]
+	trusted := func(ip netip.Addr) bool {
+		for _, prefix := range rl.trustedProxies {
+			if prefix.Contains(ip.Unmap()) {
+				return true
+			}
+		}
+		return false
 	}
-	return ip
+	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(parts) - 1; i >= 0 && trusted(peer); i-- {
+		address, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil || address.Zone() != "" {
+			break
+		}
+		peer = address
+	}
+	return peer.Unmap().String()
 }
 
 func (rl *RateLimiter) Limit(next http.Handler) http.Handler {

@@ -46,7 +46,7 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	headers := map[string]string{
 		"X-Content-Type-Options": "nosniff",
 		"X-Frame-Options":        "DENY",
-		"X-XSS-Protection":      "1; mode=block",
+		"X-XSS-Protection":       "1; mode=block",
 		"Referrer-Policy":        "strict-origin-when-cross-origin",
 	}
 
@@ -121,15 +121,15 @@ func TestCORSMiddleware(t *testing.T) {
 		}
 	})
 
-	t.Run("Dynamic Render Domain Origin", func(t *testing.T) {
+	t.Run("Rejects unlisted Render preview", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/config/homepage", nil)
 		req.Header.Set("Origin", "https://the-ethnic-touch-preview-pr12.onrender.com")
 		rr := httptest.NewRecorder()
 
 		handler.ServeHTTP(rr, req)
 
-		if rr.Header().Get("Access-Control-Allow-Origin") != "https://the-ethnic-touch-preview-pr12.onrender.com" {
-			t.Errorf("Expected CORS allow origin for dynamic Render preview, got %q", rr.Header().Get("Access-Control-Allow-Origin"))
+		if rr.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("Expected no CORS grant for unlisted Render preview, got %q", rr.Header().Get("Access-Control-Allow-Origin"))
 		}
 	})
 

@@ -37,15 +37,8 @@ func (s *couponService) ValidateCoupon(code string, subtotal float64, items []mo
 		return nil, 0, errors.New("invalid or expired coupon code")
 	}
 
-	if c.ExpiryDate != "" {
-		expiry, err := time.Parse(time.RFC3339, c.ExpiryDate)
-		if err != nil {
-			// fallback format
-			expiry, err = time.Parse("2006-01-02", c.ExpiryDate)
-		}
-		if err == nil && time.Now().After(expiry) {
-			return nil, 0, errors.New("invalid or expired coupon code")
-		}
+	if err := CouponAvailability(c, time.Now()); err != nil {
+		return nil, 0, err
 	}
 
 	if c.UserID != "" && c.UserID != userID {
@@ -54,10 +47,6 @@ func (s *couponService) ValidateCoupon(code string, subtotal float64, items []mo
 
 	if subtotal < c.MinOrder {
 		return nil, 0, errors.New("minimum order amount not met for this coupon")
-	}
-
-	if c.UsageLimit > 0 && c.UsedCount >= c.UsageLimit {
-		return nil, 0, errors.New("coupon usage limit has been reached")
 	}
 
 	var discountAmt float64
@@ -100,6 +89,25 @@ func (s *couponService) ValidateCoupon(code string, subtotal float64, items []mo
 	}
 
 	return c, discountAmt, nil
+}
+
+func CouponAvailability(c *models.Coupon, now time.Time) error {
+	if c.ExpiryDate != "" {
+		expiry, err := time.Parse(time.RFC3339, c.ExpiryDate)
+		if err != nil {
+			// fallback format
+			expiry, err = time.Parse("2006-01-02", c.ExpiryDate)
+		}
+		if err != nil || !now.Before(expiry) {
+			return errors.New("invalid or expired coupon code")
+		}
+	}
+
+	if c.UsageLimit > 0 && c.UsedCount >= c.UsageLimit {
+		return errors.New("coupon usage limit has been reached")
+	}
+
+	return nil
 }
 
 func (s *couponService) GetAllCoupons() ([]models.Coupon, error) {

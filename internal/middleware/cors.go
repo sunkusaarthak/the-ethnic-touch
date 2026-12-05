@@ -22,11 +22,11 @@ func CORSMiddleware(next http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
 		origin := r.Header.Get("Origin")
 		isAllowed := false
 
 		if origin != "" {
-			lowerOrigin := strings.ToLower(origin)
 
 			// 1. Check static base origins
 			for _, allowed := range baseOrigins {
@@ -48,21 +48,10 @@ func CORSMiddleware(next http.Handler) http.Handler {
 				}
 			}
 
-			// 3. Dynamic match for render deploys and custom domain subdomains
-			if !isAllowed {
-				if lowerOrigin == "https://theethnictouch.com" || strings.HasSuffix(lowerOrigin, ".theethnictouch.com") {
-					isAllowed = true
-				} else if strings.HasSuffix(lowerOrigin, ".onrender.com") && (strings.Contains(lowerOrigin, "the-ethnic-touch") || strings.Contains(lowerOrigin, "tet-")) {
-					isAllowed = true
-				}
-			}
 		}
 
 		if isAllowed {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-		} else if origin == "" {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
 
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")

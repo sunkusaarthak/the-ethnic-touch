@@ -8,7 +8,7 @@ import {
     signInWithPopup,
     signInWithRedirect,
     getRedirectResult
-} from 'firebase/auth';
+} from '@firebase/auth';
 import { Loader2 } from 'lucide-react';
 import { formatError } from '../utils/errors';
 import { getOptimizedImageUrl } from '../utils/imageHelper';

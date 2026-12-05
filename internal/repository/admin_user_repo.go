@@ -60,6 +60,7 @@ func (r *postgresAdminUserRepo) AddUser(email, role string) error {
 }
 
 func (r *postgresAdminUserRepo) DeleteUser(email string) error {
-	_, err := r.db.Exec("DELETE FROM admin_users WHERE email = $1", email)
+	_, err := r.db.Exec(`WITH removed AS (DELETE FROM admin_users WHERE email = $1 RETURNING email)
+        DELETE FROM admin_push_subscriptions WHERE email IN (SELECT email FROM removed)`, email)
 	return err
 }

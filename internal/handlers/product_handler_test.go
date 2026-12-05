@@ -2,13 +2,16 @@ package handlers
 
 import (
 	"ethnictouch/internal/models"
+	"ethnictouch/internal/repository"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
 
 type mockProductService struct {
-	products []models.Product
+	products  []models.Product
+	lookupErr error
 }
 
 func (m *mockProductService) GetProducts(filters map[string]string) ([]models.Product, map[string]interface{}, error) {
@@ -29,6 +32,9 @@ func (m *mockProductService) CreateProduct(p *models.Product) error {
 }
 
 func (m *mockProductService) GetProductByID(id string) (*models.Product, error) {
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
 	for _, p := range m.products {
 		if p.ID == id {
 			return &p, nil
@@ -66,5 +72,19 @@ func TestProductHandler_HandleProducts_GET(t *testing.T) {
 	contentType := rr.Header().Get("Content-Type")
 	if contentType != "application/json" {
 		t.Errorf("Expected Content-Type application/json, got %s", contentType)
+	}
+}
+
+func TestWrappedProductNotFound(t *testing.T) {
+	svc := &mockProductService{lookupErr: fmt.Errorf("find catalog item: %w", repository.ErrProductNotFound)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/products/{id}", NewProductHandler(svc).HandleProductByID)
+	mux.HandleFunc("GET /api/share/product/{id}", NewOgHandler(svc).ProductShare("https://store.example"))
+	for _, path := range []string{"/api/products/missing", "/api/share/product/missing"} {
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+		if res.Code != http.StatusNotFound {
+			t.Errorf("%s returned %d, want 404", path, res.Code)
+		}
 	}
 }

@@ -6,5 +6,11 @@ services:
     staticPublishPath: dist
     routes:
       - type: rewrite
+        source: /api/share/product/*
+        destination: https://tet-backend-1.onrender.com/api/share/product/*
+      - type: rewrite
+        source: /api/og-image/*
+        destination: https://tet-backend-1.onrender.com/api/og-image/*
+      - type: rewrite
         source: /*
         destination: /index.html

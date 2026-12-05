@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ var ErrInvalidShipmentTransition = fmt.Errorf("order is not eligible for this sh
 
 func RecentConfirmedOrderIDs(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id FROM orders
-		WHERE (NULLIF(razorpay_payment_id, '') IS NOT NULL AND status NOT IN ('pending', 'pending_payment', 'cancelled', 'payment_review'))
+		WHERE (NULLIF(razorpay_payment_id, '') IS NOT NULL AND status NOT IN ('pending', 'pending_payment', 'cancelled', 'payment_review', 'refunded'))
 		   OR status IN ('paid', 'picked_up', 'COLLECTED')
 		ORDER BY created_at DESC, id DESC LIMIT 50`)
 	if err != nil {
@@ -40,8 +41,8 @@ type OrderRepository interface {
 	GetOrder(orderID string) (*models.Order, error)
 	GetOrderDetails(order *models.Order) error
 	GetOrderByRazorpayID(razorpayOrderID string) (*models.Order, error)
-	GetAllOrders(email string) ([]models.Order, error)
-	GetOrdersPaginated(email string, limit, offset int, search, status, orderType string) ([]models.Order, int, error)
+	GetAllOrders(scope models.OrderListScope) ([]models.Order, error)
+	GetOrdersPaginated(scope models.OrderListScope, limit, offset int, search, status, orderType string) ([]models.Order, int, error)
 	GetAdminOrders(orderID string) ([]models.Order, error)
 	GetPendingDeliveryOrders() ([]models.Order, error)
 	ClaimPendingDeliveryOrders(limit int, orderID string) ([]models.Order, error)
@@ -69,12 +70,12 @@ type postgresOrderRepo struct {
 	db *sql.DB
 }
 
-func NewOrderRepository(db *sql.DB) OrderRepository {
+func NewOrderRepository(db *sql.DB) *postgresOrderRepo {
 	return &postgresOrderRepo{db: db}
 }
 
 // orderColumns is the shared SELECT column list for orders.
-const orderColumns = `id, customer_email, total_amount, discount_amt, coupon_code, status, created_at,
+const orderColumns = `id, checkout_user_id, customer_email, total_amount, discount_amt, coupon_code, status, created_at,
 	COALESCE(razorpay_order_id, ''), COALESCE(razorpay_payment_id, ''),
 	COALESCE(tracking_number, ''), COALESCE(shipped_at, ''), COALESCE(unlocked_gift, ''),
 	COALESCE(shipping_name, ''), COALESCE(shipping_phone, ''), COALESCE(shipping_address, ''),
@@ -91,7 +92,7 @@ func scanOrder(scanner interface {
 }) (models.Order, error) {
 	var o models.Order
 	err := scanner.Scan(
-		&o.ID, &o.CustomerEmail, &o.TotalAmount, &o.DiscountAmt, &o.CouponCode, &o.Status, &o.CreatedAt,
+		&o.ID, &o.CheckoutUserID, &o.CustomerEmail, &o.TotalAmount, &o.DiscountAmt, &o.CouponCode, &o.Status, &o.CreatedAt,
 		&o.RazorpayOrderID, &o.RazorpayPaymentID, &o.TrackingNumber, &o.ShippedAt, &o.UnlockedGift,
 		&o.ShippingName, &o.ShippingPhone, &o.ShippingAddress, &o.ShippingCity, &o.ShippingState, &o.ShippingZIPCode,
 		&o.CheckoutType, &o.PaymentMethod,
@@ -202,58 +203,25 @@ func (r *postgresOrderRepo) ConfirmStorePickup(orderID string) error {
 	}
 	defer rows.Close()
 
-	type itemData struct {
-		ProductID string
-		Quantity  int
-		Size      string
-	}
-	var items []itemData
+	var items []models.OrderItem
 	for rows.Next() {
-		var it itemData
-		if err := rows.Scan(&it.ProductID, &it.Quantity, &it.Size); err != nil {
+		var item models.OrderItem
+		if err := rows.Scan(&item.ProductID, &item.Quantity, &item.Size); err != nil {
 			return err
 		}
-		items = append(items, it)
+		items = append(items, item)
 	}
-	rows.Close()
-
-	// 2. Lock and deduct stock
-	for _, item := range items {
-		var prodName string
-		var totalStock int
-		var sizesStockStr string
-
-		err := tx.QueryRow("SELECT name, stock, COALESCE(sizes_stock, '{}') FROM products WHERE id = $1 FOR UPDATE", item.ProductID).
-			Scan(&prodName, &totalStock, &sizesStockStr)
-		if err != nil {
-			return fmt.Errorf("failed to lock product %s: %w", item.ProductID, err)
-		}
-
-		var sizesStock map[string]int
-		json.Unmarshal([]byte(sizesStockStr), &sizesStock)
-		if sizesStock == nil {
-			sizesStock = map[string]int{}
-		}
-
-		if item.Size != "" && len(sizesStock) > 0 {
-			if curr, ok := sizesStock[item.Size]; ok {
-				if curr < item.Quantity {
-					return fmt.Errorf("insufficient stock for product %s size %s. Online stock ran out before pickup.", prodName, item.Size)
-				}
-				sizesStock[item.Size] = curr - item.Quantity
-			}
-		}
-
-		newTotalStock := totalStock - item.Quantity
-		if newTotalStock < 0 {
-			return fmt.Errorf("insufficient stock for product %s. Online stock ran out before pickup.", prodName)
-		}
-
-		sizesStockBytes, _ := json.Marshal(sizesStock)
-		_, err = tx.Exec("UPDATE products SET stock = $1, sizes_stock = $2 WHERE id = $3", newTotalStock, string(sizesStockBytes), item.ProductID)
-		if err != nil {
-			return fmt.Errorf("failed to update stock for product %s: %w", item.ProductID, err)
-		}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return fmt.Errorf("pickup order has no items")
+	}
+	if err := deductOrderStock(tx, items); err != nil {
+		return err
 	}
 
 	// 3. Update order status
@@ -264,19 +232,27 @@ func (r *postgresOrderRepo) ConfirmStorePickup(orderID string) error {
 	if err := awardOrderSpinTicket(tx, orderID); err != nil {
 		return err
 	}
+	if err := EnsureOrderReviewSpinTx(tx, orderID); err != nil {
+		return err
+	}
+	if err := enqueueOrderJobs(tx, orderID, "spin"); err != nil {
+		return err
+	}
 
 	return tx.Commit()
 }
 
-func (r *postgresOrderRepo) GetAllOrders(email string) ([]models.Order, error) {
+func (r *postgresOrderRepo) GetAllOrders(scope models.OrderListScope) ([]models.Order, error) {
 	var dbRows *sql.Rows
 	var err error
 
-	if email != "" {
+	if scope.UserID != "" {
+		dbRows, err = r.db.Query(`SELECT `+orderColumns+` FROM orders WHERE checkout_user_id = $1 AND status NOT IN ('cancelled', 'payment_failed') ORDER BY created_at DESC`, scope.UserID)
+	} else if scope.Email != "" {
 		dbRows, err = r.db.Query(`SELECT `+orderColumns+`
 			FROM orders WHERE LOWER(customer_email) = LOWER($1)
 			AND status NOT IN ('cancelled', 'payment_failed')
-			ORDER BY created_at DESC`, email)
+			ORDER BY created_at DESC`, scope.Email)
 	} else {
 		dbRows, err = r.db.Query(`SELECT ` + orderColumns + ` FROM orders ORDER BY created_at DESC`)
 	}
@@ -302,7 +278,7 @@ func (r *postgresOrderRepo) GetAllOrders(email string) ([]models.Order, error) {
 	return orders, nil
 }
 
-func (r *postgresOrderRepo) GetOrdersPaginated(email string, limit, offset int, search, status, orderType string) ([]models.Order, int, error) {
+func (r *postgresOrderRepo) GetOrdersPaginated(scope models.OrderListScope, limit, offset int, search, status, orderType string) ([]models.Order, int, error) {
 	if limit <= 0 {
 		limit = 25
 	}
@@ -314,9 +290,13 @@ func (r *postgresOrderRepo) GetOrdersPaginated(email string, limit, offset int, 
 	var args []any
 	argIdx := 1
 
-	if email != "" {
+	if scope.UserID != "" {
+		conditions = append(conditions, "checkout_user_id = $1")
+		args = append(args, scope.UserID)
+		argIdx++
+	} else if scope.Email != "" {
 		conditions = append(conditions, fmt.Sprintf("LOWER(customer_email) = LOWER($%d)", argIdx))
-		args = append(args, email)
+		args = append(args, scope.Email)
 		argIdx++
 	}
 
@@ -330,7 +310,9 @@ func (r *postgresOrderRepo) GetOrdersPaginated(email string, limit, offset int, 
 	if status != "" {
 		switch status {
 		case "actual":
-			conditions = append(conditions, "status NOT IN ('pending', 'pending_payment', 'cancelled')")
+			conditions = append(conditions, "status IN ('paid', 'shipped', 'delivered', 'ready_for_pickup', 'picked_up', 'dispatching', 'dispatch_review', 'dispatched_instant', 'AWAITING_PICKUP', 'READY_FOR_PICKUP', 'COLLECTED', 'preorder_production', 'preorder_quality_check', 'PICKUP_EXPIRED')")
+		case "spin_review":
+			conditions = append(conditions, "checkout_user_id = '' AND spin_tickets_awarded = 0 AND EXISTS (SELECT 1 FROM order_confirmation_jobs j WHERE j.order_id = orders.id AND j.kind = 'spin')")
 		case "payment_review":
 			conditions = append(conditions, "status = 'payment_review'")
 		case "dispatch_review":
@@ -401,7 +383,7 @@ func (r *postgresOrderRepo) GetAdminOrders(orderID string) ([]models.Order, erro
 		}
 		return []models.Order{*o}, nil
 	}
-	return r.GetAllOrders("")
+	return r.GetAllOrders(models.OrderListScope{})
 }
 
 func (r *postgresOrderRepo) CreateOrderWithTransaction(order *models.Order, stockDeductions map[string]int, couponCode string) error {
@@ -411,64 +393,114 @@ func (r *postgresOrderRepo) CreateOrderWithTransaction(order *models.Order, stoc
 	}
 	defer tx.Rollback()
 
+	if err := reserveOrder(tx, order, couponCode); err != nil {
+		return err
+	}
+
+	// 3. Insert order record
+	createdAt := time.Now().Format(time.RFC3339)
+	if order.CreatedAt != "" {
+		createdAt = order.CreatedAt
+	}
+
+	_, err = tx.Exec(`INSERT INTO orders (id, customer_email, total_amount, discount_amt, coupon_code, status, created_at,
+		razorpay_order_id, razorpay_payment_id,
+		shipping_name, shipping_phone, shipping_address, shipping_city, shipping_state, shipping_zip_code,
+		checkout_type, payment_method, fulfilment_type, pickup_location_snapshot, checkout_user_id, checkout_fingerprint)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+		order.ID, order.CustomerEmail, order.TotalAmount, order.DiscountAmt, order.CouponCode, order.Status, createdAt,
+		order.RazorpayOrderID, order.RazorpayPaymentID, order.ShippingName, order.ShippingPhone, order.ShippingAddress,
+		order.ShippingCity, order.ShippingState, order.ShippingZIPCode, order.CheckoutType, order.PaymentMethod,
+		order.FulfilmentType, order.PickupLocationSnapshot, order.CheckoutUserID, order.CheckoutFingerprint)
+	if err != nil {
+		return fmt.Errorf("failed to insert order: %w", err)
+	}
+
+	// 4. Insert order items
+	for _, item := range order.Items {
+		_, err = tx.Exec("INSERT INTO order_items (order_id, product_id, quantity, price_at_qty, size) VALUES ($1, $2, $3, $4, $5)",
+			order.ID, item.ProductID, item.Quantity, item.PriceAtQty, item.Size)
+		if err != nil {
+			return fmt.Errorf("failed to insert order item: %w", err)
+		}
+	}
+
+	if order.PaymentMethod == "offline_qr" {
+		if err := EnsureOrderReviewSpinTx(tx, order.ID); err != nil {
+			return err
+		}
+		if err := enqueueOrderJobs(tx, order.ID, "pickup_email"); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func deductOrderStock(tx *sql.Tx, items []models.OrderItem) error {
+	for _, item := range items {
+		if item.IsPreorder {
+			continue
+		}
+		var prodName string
+		var totalStock int
+		var sizesStockStr, sizes string
+
+		err := tx.QueryRow("SELECT name, stock, COALESCE(sizes_stock, '{}'), COALESCE(sizes, '') FROM products WHERE id = $1 FOR UPDATE", item.ProductID).
+			Scan(&prodName, &totalStock, &sizesStockStr, &sizes)
+		if err != nil {
+			return fmt.Errorf("failed to lock product %s: %w", item.ProductID, err)
+		}
+
+		// Reject any stock shortfall inside the transaction: DO NOT CLAMP TO 0!
+		if totalStock < item.Quantity {
+			return fmt.Errorf("insufficient stock for product %s: requested %d, available %d", prodName, item.Quantity, totalStock)
+		}
+
+		var sizesStock map[string]int
+		if err := json.Unmarshal([]byte(sizesStockStr), &sizesStock); err != nil {
+			return fmt.Errorf("read size stock for %s: %w", prodName, err)
+		}
+		if len(sizesStock) > 0 {
+			remaining, exists := sizesStock[item.Size]
+			if item.Size == "" || !exists || remaining < item.Quantity {
+				return fmt.Errorf("size %s unavailable for %s", item.Size, prodName)
+			}
+			sizesStock[item.Size] = remaining - item.Quantity
+		} else if item.Size != "" || strings.TrimSpace(sizes) != "" {
+			found := false
+			for _, size := range strings.Split(sizes, ",") {
+				if item.Size != "" && strings.TrimSpace(size) == item.Size {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("size %s unavailable for %s", item.Size, prodName)
+			}
+		}
+
+		newTotalStock := totalStock - item.Quantity
+
+		sizesStockBytes, _ := json.Marshal(sizesStock)
+		res, err := tx.Exec("UPDATE products SET stock = $1, sizes_stock = $2 WHERE id = $3 AND stock >= $4", newTotalStock, string(sizesStockBytes), item.ProductID, item.Quantity)
+		if err != nil {
+			return fmt.Errorf("failed to update stock for product %s: %w", item.ProductID, err)
+		}
+		rowsAffected, err := res.RowsAffected()
+		if err != nil || rowsAffected == 0 {
+			return fmt.Errorf("concurrent stock conflict for product %s: insufficient inventory remaining", prodName)
+		}
+	}
+	return nil
+}
+
+func reserveOrder(tx *sql.Tx, order *models.Order, couponCode string) error {
 	// 1. Lock and update product stocks (SKIP for pending store pickups and all preorder orders)
 	isPendingPickup := (order.CheckoutType == "pickup" && order.PaymentMethod == "offline_qr" && order.Status == "pending_payment")
 
 	if !isPendingPickup {
-		for _, item := range order.Items {
-			if item.IsPreorder {
-				continue
-			}
-			var prodName string
-			var totalStock int
-			var sizesStockStr string
-
-			err := tx.QueryRow("SELECT name, stock, COALESCE(sizes_stock, '{}') FROM products WHERE id = $1 FOR UPDATE", item.ProductID).
-				Scan(&prodName, &totalStock, &sizesStockStr)
-			if err != nil {
-				return fmt.Errorf("failed to lock product %s: %w", item.ProductID, err)
-			}
-
-			// Reject any stock shortfall inside the transaction: DO NOT CLAMP TO 0!
-			if totalStock < item.Quantity {
-				return fmt.Errorf("insufficient stock for product %s: requested %d, available %d", prodName, item.Quantity, totalStock)
-			}
-
-			var sizesStock map[string]int
-			json.Unmarshal([]byte(sizesStockStr), &sizesStock)
-			if sizesStock == nil {
-				sizesStock = map[string]int{}
-			}
-
-			if len(sizesStock) > 0 {
-				if strings.TrimSpace(item.Size) == "" {
-					return fmt.Errorf("size is required for sized product %s", prodName)
-				}
-				curr, ok := sizesStock[item.Size]
-				if !ok || curr < item.Quantity {
-					return fmt.Errorf("insufficient stock for product %s size %s: requested %d, available %d", prodName, item.Size, item.Quantity, curr)
-				}
-				sizesStock[item.Size] = curr - item.Quantity
-			} else if item.Size != "" {
-				if curr, ok := sizesStock[item.Size]; ok {
-					if curr < item.Quantity {
-						return fmt.Errorf("insufficient stock for product %s size %s: requested %d, available %d", prodName, item.Size, item.Quantity, curr)
-					}
-					sizesStock[item.Size] = curr - item.Quantity
-				}
-			}
-
-			newTotalStock := totalStock - item.Quantity
-
-			sizesStockBytes, _ := json.Marshal(sizesStock)
-			res, err := tx.Exec("UPDATE products SET stock = $1, sizes_stock = $2 WHERE id = $3 AND stock >= $4", newTotalStock, string(sizesStockBytes), item.ProductID, item.Quantity)
-			if err != nil {
-				return fmt.Errorf("failed to update stock for product %s: %w", item.ProductID, err)
-			}
-			rowsAffected, err := res.RowsAffected()
-			if err != nil || rowsAffected == 0 {
-				return fmt.Errorf("concurrent stock conflict for product %s: insufficient inventory remaining", prodName)
-			}
+		if err := deductOrderStock(tx, order.Items); err != nil {
+			return err
 		}
 	}
 
@@ -485,35 +517,7 @@ func (r *postgresOrderRepo) CreateOrderWithTransaction(order *models.Order, stoc
 		}
 	}
 
-	// 3. Insert order record
-	createdAt := time.Now().Format(time.RFC3339)
-	if order.CreatedAt != "" {
-		createdAt = order.CreatedAt
-	}
-
-	_, err = tx.Exec(`INSERT INTO orders (id, customer_email, total_amount, discount_amt, coupon_code, status, created_at,
-		razorpay_order_id, razorpay_payment_id,
-		shipping_name, shipping_phone, shipping_address, shipping_city, shipping_state, shipping_zip_code,
-		checkout_type, payment_method, fulfilment_type, pickup_location_snapshot)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-		order.ID, order.CustomerEmail, order.TotalAmount, order.DiscountAmt, order.CouponCode, order.Status, createdAt,
-		order.RazorpayOrderID, order.RazorpayPaymentID, order.ShippingName, order.ShippingPhone, order.ShippingAddress,
-		order.ShippingCity, order.ShippingState, order.ShippingZIPCode, order.CheckoutType, order.PaymentMethod,
-		order.FulfilmentType, order.PickupLocationSnapshot)
-	if err != nil {
-		return fmt.Errorf("failed to insert order: %w", err)
-	}
-
-	// 4. Insert order items
-	for _, item := range order.Items {
-		_, err = tx.Exec("INSERT INTO order_items (order_id, product_id, quantity, price_at_qty, size) VALUES ($1, $2, $3, $4, $5)",
-			order.ID, item.ProductID, item.Quantity, item.PriceAtQty, item.Size)
-		if err != nil {
-			return fmt.Errorf("failed to insert order item: %w", err)
-		}
-	}
-
-	return tx.Commit()
+	return nil
 }
 
 func (r *postgresOrderRepo) UpdateOrderStatus(orderID, status, paymentID, tracking, shippedAt, unlockedGift string) error {
@@ -603,7 +607,7 @@ func (r *postgresOrderRepo) RecordCapturedPayment(orderID, paymentID string) (st
 		return "", false, fmt.Errorf("record captured payment: %w", err)
 	}
 	if status == "paid" {
-		if err := awardOrderSpinTicket(tx, orderID); err != nil {
+		if err := queuePaidOrder(tx, orderID); err != nil {
 			return "", false, err
 		}
 	}
@@ -615,11 +619,10 @@ func (r *postgresOrderRepo) RecordCapturedPayment(orderID, paymentID string) (st
 
 func awardOrderSpinTicket(tx *sql.Tx, orderID string) error {
 	_, err := tx.Exec(`WITH eligible_order AS (
-		SELECT customer_email FROM orders WHERE id = $1 AND spin_tickets_awarded = 0
+		SELECT checkout_user_id FROM orders WHERE id = $1 AND spin_tickets_awarded = 0
 	), credited AS (
 		UPDATE profiles SET available_spins = COALESCE(available_spins, 0) + 1
-		WHERE user_id = (SELECT p.user_id FROM profiles p JOIN eligible_order o ON LOWER(p.email) = LOWER(o.customer_email)
-			WHERE p.email <> '' ORDER BY p.user_id LIMIT 1) RETURNING user_id
+		WHERE user_id = (SELECT checkout_user_id FROM eligible_order WHERE checkout_user_id <> '') RETURNING user_id
 	)
 	UPDATE orders SET spin_tickets_awarded = 1 WHERE id = $1 AND EXISTS (SELECT 1 FROM credited)`, orderID)
 	if err != nil {
@@ -679,7 +682,7 @@ func (r *postgresOrderRepo) CancelPendingOrder(orderID string) error {
 		return nil
 	}
 
-	rows, err := tx.Query(`SELECT product_id, quantity, COALESCE(size, '') FROM order_items WHERE order_id = $1`, orderID)
+	rows, err := tx.Query(`SELECT product_id, quantity, COALESCE(size, '') FROM order_items WHERE order_id = $1 AND product_id IS NOT NULL`, orderID)
 	if err != nil {
 		return err
 	}
@@ -693,9 +696,13 @@ func (r *postgresOrderRepo) CancelPendingOrder(orderID string) error {
 	var items []itemData
 	for rows.Next() {
 		var it itemData
-		if err := rows.Scan(&it.ProductID, &it.Quantity, &it.Size); err == nil {
-			items = append(items, it)
+		if err := rows.Scan(&it.ProductID, &it.Quantity, &it.Size); err != nil {
+			return err
 		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	rows.Close()
 
@@ -705,31 +712,38 @@ func (r *postgresOrderRepo) CancelPendingOrder(orderID string) error {
 		for _, item := range items {
 			var totalStock int
 			var sizesStockStr string
-			var isProdPreorder bool
-			err := tx.QueryRow("SELECT stock, COALESCE(sizes_stock, '{}'), COALESCE(is_preorder, FALSE) FROM products WHERE id = $1 FOR UPDATE", item.ProductID).
-				Scan(&totalStock, &sizesStockStr, &isProdPreorder)
-			if err == nil && !isProdPreorder {
-				var sizesStock map[string]int
-				json.Unmarshal([]byte(sizesStockStr), &sizesStock)
-				if sizesStock == nil {
-					sizesStock = map[string]int{}
-				}
+			err := tx.QueryRow("SELECT stock, COALESCE(sizes_stock, '{}') FROM products WHERE id = $1 FOR UPDATE", item.ProductID).
+				Scan(&totalStock, &sizesStockStr)
+			if err == sql.ErrNoRows {
+				// Products deleted after the reservation have no stock to restore.
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("lock product for inventory restoration: %w", err)
+			}
+			var sizesStock map[string]int
+			if err := json.Unmarshal([]byte(sizesStockStr), &sizesStock); err != nil {
+				return fmt.Errorf("read size inventory: %w", err)
+			}
 
-				if item.Size != "" && len(sizesStock) > 0 {
-					if curr, ok := sizesStock[item.Size]; ok {
-						sizesStock[item.Size] = curr + item.Quantity
-					}
+			if item.Size != "" && len(sizesStock) > 0 {
+				if curr, ok := sizesStock[item.Size]; ok {
+					sizesStock[item.Size] = curr + item.Quantity
 				}
-				newTotalStock := totalStock + item.Quantity
-				sizesStockBytes, _ := json.Marshal(sizesStock)
-				tx.Exec("UPDATE products SET stock = $1, sizes_stock = $2 WHERE id = $3", newTotalStock, string(sizesStockBytes), item.ProductID)
+			}
+			newTotalStock := totalStock + item.Quantity
+			sizesStockBytes, _ := json.Marshal(sizesStock)
+			if _, err := tx.Exec("UPDATE products SET stock = $1, sizes_stock = $2 WHERE id = $3", newTotalStock, string(sizesStockBytes), item.ProductID); err != nil {
+				return fmt.Errorf("restore inventory: %w", err)
 			}
 		}
 	}
 
 	if couponCode != "" {
 		trimmedCode := strings.TrimSpace(couponCode)
-		tx.Exec("UPDATE coupons SET used_count = GREATEST(0, used_count - 1) WHERE UPPER(TRIM(code)) = UPPER(TRIM($1))", trimmedCode)
+		if _, err := tx.Exec("UPDATE coupons SET used_count = GREATEST(0, used_count - 1) WHERE UPPER(TRIM(code)) = UPPER(TRIM($1))", trimmedCode); err != nil {
+			return fmt.Errorf("release coupon reservation: %w", err)
+		}
 	}
 
 	_, err = tx.Exec("UPDATE orders SET status = 'cancelled' WHERE id = $1", orderID)
@@ -744,7 +758,8 @@ func (r *postgresOrderRepo) GetPendingDeliveryOrders() ([]models.Order, error) {
 	dbRows, err := r.db.Query(`SELECT ` + orderColumns + `
 		FROM orders WHERE status = 'paid'
 		AND (checkout_type = 'delivery' OR checkout_type = 'hyderabad_instant')
-		AND (fulfilment_type IS NULL OR fulfilment_type = '')`)
+		AND (fulfilment_type IS NULL OR fulfilment_type = '')
+		AND TRIM(COALESCE(shipping_address, '')) <> ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -774,6 +789,7 @@ func (r *postgresOrderRepo) ClaimPendingDeliveryOrders(limit int, orderID string
 			WHERE status = 'paid'
 			  AND (checkout_type = 'delivery' OR checkout_type = 'hyderabad_instant')
 			  AND (tracking_number IS NULL OR tracking_number = '' OR tracking_number = 'Pending checkout / paid dispatch')
+			  AND TRIM(COALESCE(shipping_address, '')) <> ''
 			  AND EXISTS (SELECT 1 FROM order_items WHERE order_items.order_id = orders.id)
 			  AND (($2 = '' AND COALESCE(fulfilment_type, '') = '')
 			       OR ($2 <> '' AND id = $2 AND COALESCE(fulfilment_type, '') IN ('', 'PREORDER_HOME_DELIVERY')))
@@ -961,6 +977,10 @@ func (r *postgresOrderRepo) ConfirmPreorderPickup(orderID, adminEmail, notes str
 		return fmt.Errorf("failed to insert audit entry: %w", err)
 	}
 
+	if err := enqueueOrderJobs(tx, orderID, "preorder_collected_email"); err != nil {
+		return err
+	}
+
 	return tx.Commit()
 }
 
@@ -988,11 +1008,16 @@ func (r *postgresOrderRepo) MarkPreorderPickupReady(orderID string) error {
 	}
 
 	// Idempotent
-	if status == models.PreorderStatusReadyForPickup || status == models.PreorderStatusCollected {
+	if status == models.PreorderStatusReadyForPickup {
+		if err := enqueueOrderJobs(tx, orderID, "preorder_ready_email"); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if status == models.PreorderStatusCollected {
 		return nil
 	}
-	switch status {
-	case "pending", "pending_payment", "payment_review", "cancelled", "payment_failed":
+	if status != "paid" && status != models.PreorderStatusAwaitingPickup {
 		return ErrInvalidPreorderStatus
 	}
 
@@ -1014,6 +1039,9 @@ func (r *postgresOrderRepo) MarkPreorderPickupReady(orderID string) error {
 		return fmt.Errorf("failed to insert audit entry: %w", err)
 	}
 
+	if err := enqueueOrderJobs(tx, orderID, "preorder_ready_email"); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -1039,9 +1067,13 @@ func (r *postgresOrderRepo) MarkAllPreorderPickupReady() (int, error) {
 	var orderIDs []string
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err == nil {
-			orderIDs = append(orderIDs, id)
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
 		}
+		orderIDs = append(orderIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
 	}
 	rows.Close()
 
@@ -1061,6 +1093,9 @@ func (r *postgresOrderRepo) MarkAllPreorderPickupReady() (int, error) {
 		)
 		if err != nil {
 			return 0, fmt.Errorf("failed to insert audit for %s: %w", id, err)
+		}
+		if err := enqueueOrderJobs(tx, id, "preorder_ready_email"); err != nil {
+			return 0, err
 		}
 	}
 
@@ -1136,4 +1171,164 @@ func (r *postgresOrderRepo) GetPreorderPickupAudit(orderID string) ([]models.Pre
 		}
 	}
 	return entries, nil
+}
+
+// AddressReminderTask identifies a paid delivery order needing a follow-up street address reminder.
+type AddressReminderTask struct {
+	Order          models.Order
+	ReminderNumber int
+	Attempt        int
+}
+
+// OrderAddressStore persists post-payment shipping address updates and claims reminder candidates.
+type OrderAddressStore interface {
+	UpdateOrderShippingAddress(orderID, shippingName, shippingPhone, shippingAddress, shippingCity, shippingState string) error
+	ClaimOrdersNeedingAddressReminder(limit int, firstCutoff, secondCutoff time.Time) ([]AddressReminderTask, error)
+	FinishAddressReminder(task AddressReminderTask, sent bool) error
+}
+
+var ErrShippingAddressConflict = errors.New("shipping address can no longer be edited")
+
+func (r *postgresOrderRepo) UpdateOrderShippingAddress(orderID, shippingName, shippingPhone, shippingAddress, shippingCity, shippingState string) error {
+	res, err := r.db.Exec(
+		`UPDATE orders
+		 SET shipping_name = $2,
+		     shipping_phone = $3,
+		     shipping_address = $4,
+		     shipping_city = $5,
+		     shipping_state = $6
+		 WHERE id = $1
+          AND checkout_type IN ('delivery', 'hyderabad_instant')
+          AND COALESCE(fulfilment_type, '') <> 'PREORDER_STORE_PICKUP'
+          AND lower(status) NOT IN ('cancelled','payment_failed','dispatching','shipped','delivered','dispatched_instant','picked_up','collected','ready_for_pickup','refunded')
+          AND COALESCE(tracking_number, '') IN ('', 'Pending checkout / paid dispatch')`,
+		orderID, shippingName, shippingPhone, shippingAddress, shippingCity, shippingState,
+	)
+	if err != nil {
+		return err
+	}
+	rows, err := res.RowsAffected()
+	if err == nil && rows == 0 {
+		return ErrShippingAddressConflict
+	}
+	return err
+}
+
+func (r *postgresOrderRepo) ClaimOrdersNeedingAddressReminder(limit int, firstCutoff, secondCutoff time.Time) ([]AddressReminderTask, error) {
+	if limit <= 0 {
+		limit = 25
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	query := `
+		WITH candidates AS (
+			SELECT id, COALESCE(address_reminder_count, 0) AS prev_count
+			FROM orders
+			WHERE status = 'paid'
+			  AND (checkout_type = 'delivery' OR checkout_type = 'hyderabad_instant')
+			  AND COALESCE(fulfilment_type, '') IN ('', 'PREORDER_HOME_DELIVERY')
+			  AND TRIM(COALESCE(shipping_address, '')) = ''
+			  AND COALESCE(customer_email, '') <> ''
+              AND NOT EXISTS (SELECT 1 FROM order_confirmation_jobs j WHERE j.order_id=orders.id
+                AND j.kind='address_reminder_' || (COALESCE(address_reminder_count,0)+1)::text
+                AND (j.completed_at IS NOT NULL OR j.available_at > now()))
+			  AND (
+			      (COALESCE(address_reminder_count, 0) = 0
+			       AND created_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+			       AND created_at::timestamptz <= $2)
+			      OR
+			      (COALESCE(address_reminder_count, 0) = 1
+			       AND last_address_reminder_at IS NOT NULL
+			       AND last_address_reminder_at <= $3)
+			  )
+			ORDER BY created_at ASC
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		),
+        claimed AS (
+            INSERT INTO order_confirmation_jobs(order_id,kind,attempts,available_at)
+            SELECT id,'address_reminder_' || (prev_count+1)::text,1,now()+interval '10 minutes' FROM candidates
+            ON CONFLICT (order_id,kind) DO UPDATE SET attempts=order_confirmation_jobs.attempts+1,
+                available_at=EXCLUDED.available_at
+            WHERE order_confirmation_jobs.completed_at IS NULL AND order_confirmation_jobs.available_at<=now()
+            RETURNING order_id,attempts
+        )
+        SELECT o.id, o.checkout_user_id, o.customer_email, o.total_amount, o.discount_amt, o.coupon_code, o.status, o.created_at,
+				COALESCE(o.razorpay_order_id, ''), COALESCE(o.razorpay_payment_id, ''),
+				COALESCE(o.tracking_number, ''), COALESCE(o.shipped_at, ''), COALESCE(o.unlocked_gift, ''),
+				COALESCE(o.shipping_name, ''), COALESCE(o.shipping_phone, ''), COALESCE(o.shipping_address, ''),
+				COALESCE(o.shipping_city, ''), COALESCE(o.shipping_state, ''), COALESCE(o.shipping_zip_code, ''),
+				COALESCE(o.checkout_type, ''), COALESCE(o.payment_method, ''),
+				COALESCE(o.fulfilment_type, ''), COALESCE(o.pickup_location_snapshot, ''),
+				COALESCE(o.pickup_collected_at, ''), COALESCE(o.pickup_collected_by, ''), COALESCE(o.pickup_notification_sent, FALSE),
+				o.dispatch_started_at, COALESCE(o.dispatch_error, ''), COALESCE(o.spin_tickets_awarded, 0),
+				COALESCE(o.address_reminder_count, 0)+1, c.attempts
+        FROM claimed c JOIN orders o ON o.id=c.order_id`
+
+	rows, err := tx.Query(query, limit, firstCutoff.UTC(), secondCutoff.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("claim address reminders: %w", err)
+	}
+	defer rows.Close()
+
+	var tasks []AddressReminderTask
+	for rows.Next() {
+		var o models.Order
+		var reminderNum, attempt int
+		if err := rows.Scan(
+			&o.ID, &o.CheckoutUserID, &o.CustomerEmail, &o.TotalAmount, &o.DiscountAmt, &o.CouponCode, &o.Status, &o.CreatedAt,
+			&o.RazorpayOrderID, &o.RazorpayPaymentID, &o.TrackingNumber, &o.ShippedAt, &o.UnlockedGift,
+			&o.ShippingName, &o.ShippingPhone, &o.ShippingAddress, &o.ShippingCity, &o.ShippingState, &o.ShippingZIPCode,
+			&o.CheckoutType, &o.PaymentMethod,
+			&o.FulfilmentType, &o.PickupLocationSnapshot, &o.PickupCollectedAt, &o.PickupCollectedBy, &o.PickupNotificationSent,
+			&o.DispatchStartedAt, &o.DispatchError, &o.SpinTicketsAwarded,
+			&reminderNum, &attempt,
+		); err != nil {
+			return nil, fmt.Errorf("scan address reminder candidate: %w", err)
+		}
+		tasks = append(tasks, AddressReminderTask{Order: o, ReminderNumber: reminderNum, Attempt: attempt})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range tasks {
+		items, err := readOrderItems(tx, tasks[i].Order)
+		if err == nil {
+			tasks[i].Order.Items = items
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return tasks, nil
+}
+
+func (r *postgresOrderRepo) FinishAddressReminder(task AddressReminderTask, sent bool) error {
+	if !sent {
+		return nil
+	} // An unsuccessful send becomes claimable after the lease.
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id string
+	if err := tx.QueryRow("SELECT id FROM orders WHERE id=$1 FOR UPDATE", task.Order.ID).Scan(&id); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`WITH finished AS (
+        UPDATE order_confirmation_jobs SET completed_at = now()
+        WHERE order_id=$1 AND kind=$2 AND attempts=$3 AND completed_at IS NULL
+        RETURNING order_id
+    )
+    UPDATE orders SET address_reminder_count=$4,last_address_reminder_at=now()
+    WHERE id IN (SELECT order_id FROM finished)`, id, fmt.Sprintf("address_reminder_%d", task.ReminderNumber), task.Attempt, task.ReminderNumber)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }

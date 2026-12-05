@@ -25,20 +25,28 @@ import (
 
 type OrderHandler struct {
 	svc          service.OrderService
-	profileSvc   service.ProfileService
 	configSvc    service.ConfigService
 	delhiverySvc service.DelhiveryService
 	emailSvc     service.EmailService
+	profileSvc   service.ProfileService
+	reviewSpin   *repository.ReviewSpinStore
 }
 
-func NewOrderHandler(svc service.OrderService, profileSvc service.ProfileService, configSvc service.ConfigService, delhiverySvc service.DelhiveryService, emailSvc service.EmailService) *OrderHandler {
+func NewOrderHandler(svc service.OrderService, configSvc service.ConfigService, delhiverySvc service.DelhiveryService, emailSvc service.EmailService) *OrderHandler {
 	return &OrderHandler{
 		svc:          svc,
-		profileSvc:   profileSvc,
 		configSvc:    configSvc,
 		delhiverySvc: delhiverySvc,
 		emailSvc:     emailSvc,
 	}
+}
+
+func (h *OrderHandler) SetReviewSpinStore(store repository.ReviewSpinStore) {
+	h.reviewSpin = &store
+}
+
+func (h *OrderHandler) SetProfileService(svc service.ProfileService) {
+	h.profileSvc = svc
 }
 
 func (h *OrderHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) {
@@ -57,15 +65,27 @@ func (h *OrderHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	identity := middleware.CustomerFromContext(r.Context())
-	if !identity.EmailVerified || identity.Email == "" {
+	if !identity.EmailVerified || identity.Email == "" || identity.UID == "" {
 		writeOrderError(w, http.StatusForbidden, "Verify your email before placing an order")
 		return
 	}
 	req.UserID = identity.UID
 	req.CustomerEmail = identity.Email
+	if req.AttemptID == "" {
+		writeOrderError(w, http.StatusBadRequest, "Reload checkout to start a protected checkout attempt")
+		return
+	}
 
 	order, razorpayOrderID, checkoutURL, err := h.svc.CreateOrder(&req)
 	if err != nil {
+		if errors.Is(err, repository.ErrCheckoutAttemptConflict) {
+			writeOrderError(w, http.StatusConflict, "This checkout attempt belongs to a different order request")
+			return
+		}
+		if errors.Is(err, repository.ErrCheckoutAttemptInProgress) {
+			writeOrderError(w, http.StatusConflict, "Checkout is already in progress. Wait a moment and retry the same checkout.")
+			return
+		}
 		var changed *service.PriceChangedError
 		if errors.As(err, &changed) {
 			w.Header().Set("Content-Type", "application/json")
@@ -91,15 +111,6 @@ func (h *OrderHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		"razorpayKey":     os.Getenv("RAZORPAY_KEY_ID"),
 		"status":          order.Status,
 		"paymentMethod":   order.PaymentMethod,
-	}
-
-	if order.PaymentMethod == "offline_qr" && h.emailSvc != nil {
-		orderCopy := *order
-		go func(o models.Order) {
-			if err := h.emailSvc.SendOrderConfirmation(&o); err != nil {
-				log.Printf("[Email] Error sending offline QR order confirmation for %s: %v", o.ID, err)
-			}
-		}(orderCopy)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -235,25 +246,23 @@ func (h *OrderHandler) HandleGetOrder(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			if !isStaff && h.reviewSpin != nil {
+				order.ReviewSpinStatus = h.reviewSpin.EnsureAndGetOrderReviewStatus(r.Context(), order)
+			}
 			json.NewEncoder(w).Encode(order)
 		}
 		return
 	}
-	email := r.URL.Query().Get("email")
+	scope := models.OrderListScope{Email: r.URL.Query().Get("email")}
 	if !isStaff {
 		identity := middleware.CustomerFromContext(r.Context())
-		if !identity.EmailVerified || identity.Email == "" {
+		if !identity.EmailVerified || identity.Email == "" || identity.UID == "" {
 			writeOrderError(w, http.StatusForbidden, "Verify your email to access your orders")
 			return
 		}
-		email = identity.Email
-	} else if email == "" && r.URL.Query().Get("userId") != "" && h.profileSvc != nil {
-		profile, err := h.profileSvc.GetProfile(r.URL.Query().Get("userId"))
-		if err != nil || profile == nil || profile.Email == "" {
-			writeOrderError(w, http.StatusNotFound, "Customer not found")
-			return
-		}
-		email = profile.Email
+		scope = models.OrderListScope{UserID: identity.UID}
+	} else if scope.Email == "" {
+		scope.UserID = r.URL.Query().Get("userId")
 	}
 
 	limitStr := r.URL.Query().Get("limit")
@@ -265,7 +274,7 @@ func (h *OrderHandler) HandleGetOrder(w http.ResponseWriter, r *http.Request) {
 			statusFilter := r.URL.Query().Get("status")
 			typeFilter := r.URL.Query().Get("type")
 
-			orders, total, err := h.svc.GetOrdersPaginated(email, limit, offset, search, statusFilter, typeFilter)
+			orders, total, err := h.svc.GetOrdersPaginated(scope, limit, offset, search, statusFilter, typeFilter)
 			if err != nil {
 				writeOrderError(w, http.StatusInternalServerError, "Could not load orders")
 				return
@@ -280,7 +289,7 @@ func (h *OrderHandler) HandleGetOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	orders, err := h.svc.GetAllOrders(email)
+	orders, err := h.svc.GetAllOrders(scope)
 	if err != nil {
 		writeOrderError(w, http.StatusInternalServerError, "Could not load orders")
 		return
@@ -293,12 +302,12 @@ func (h *OrderHandler) HandleGetOrder(w http.ResponseWriter, r *http.Request) {
 
 func (h *OrderHandler) getAuthorizedOrder(w http.ResponseWriter, r *http.Request, orderID string, allowStaff bool) (*models.Order, bool) {
 	identity := middleware.CustomerFromContext(r.Context())
-	if !allowStaff && (!identity.EmailVerified || identity.Email == "") {
+	if !allowStaff && (!identity.EmailVerified || identity.Email == "" || identity.UID == "") {
 		writeOrderError(w, http.StatusForbidden, "Verify your email to access this order")
 		return nil, false
 	}
 	order, err := h.svc.GetOrder(orderID)
-	if err != nil || order == nil || (!allowStaff && !strings.EqualFold(order.CustomerEmail, identity.Email)) {
+	if err != nil || order == nil || (!allowStaff && order.CheckoutUserID != identity.UID) {
 		writeOrderError(w, http.StatusNotFound, "Order not found")
 		return nil, false
 	}
@@ -378,7 +387,8 @@ func (h *OrderHandler) HandleShippingEstimate(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	chargePaise, err := h.svc.QuoteDelivery(checkoutType, params.Get("city"), strings.TrimSpace(params.Get("pincode")), quantity, netPaise)
+	pin := strings.TrimSpace(params.Get("pincode"))
+	chargePaise, err := h.svc.QuoteDelivery(checkoutType, params.Get("city"), pin, quantity, netPaise)
 	if errors.Is(err, service.ErrInvalidDeliveryQuote) {
 		writeOrderError(w, http.StatusBadRequest, err.Error())
 		return
@@ -388,12 +398,24 @@ func (h *OrderHandler) HandleShippingEstimate(w http.ResponseWriter, r *http.Req
 		writeOrderError(w, http.StatusServiceUnavailable, "Delivery quotes are temporarily unavailable")
 		return
 	}
+	var resolvedCity, resolvedState string
+	if err == nil {
+		if loc, ok := h.svc.(interface {
+			LookupPincodeLocation(string, string) (string, string)
+		}); ok {
+			resolvedCity, resolvedState = loc.LookupPincodeLocation(checkoutType, pin)
+		} else if dir, ok := h.delhiverySvc.(service.PincodeLocationService); ok {
+			resolvedCity, resolvedState, _ = dir.LookupPincodeLocation(pin)
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"serviceable": err == nil,
 		"charge":      float64(chargePaise) / 100,
 		"chargePaise": chargePaise,
+		"city":        resolvedCity,
+		"state":       resolvedState,
 	})
 }
 
@@ -630,18 +652,12 @@ func (h *OrderHandler) HandleMarkPreorderPickupReady(w http.ResponseWriter, r *h
 	}
 
 	if err := h.svc.MarkPreorderPickupReady(req.OrderID); err != nil {
-		http.Error(w, "Failed to mark order as ready for pickup: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	// Send ready-for-pickup notification
-	order, err := h.svc.GetOrder(req.OrderID)
-	if err == nil {
-		pickupCfg, _ := h.configSvc.GetPreorderPickupConfig()
-		if pickupCfg == nil {
-			pickupCfg = &models.PreorderPickupConfig{}
+		if errors.Is(err, repository.ErrInvalidPreorderStatus) {
+			writeOrderError(w, http.StatusConflict, "Only a paid preorder awaiting pickup can be marked ready")
+			return
 		}
-		_ = h.svc.SendPickupReadyNotification(order, pickupCfg)
+		writeOrderError(w, http.StatusInternalServerError, "Could not mark preorder ready for pickup")
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -690,15 +706,6 @@ func (h *OrderHandler) HandleConfirmPreorderPickup(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if h.emailSvc != nil {
-		if o, err := h.svc.GetOrder(req.OrderID); err == nil && o != nil {
-			orderCopy := *o
-			go func(order models.Order) {
-				_ = h.emailSvc.SendOrderPickedUp(&order)
-			}(orderCopy)
-		}
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"message": "Pickup confirmed and order marked as collected"})
 }
@@ -735,4 +742,69 @@ func (h *OrderHandler) HandleGetPreorderPickupAudit(w http.ResponseWriter, r *ht
 		"orderID": orderID,
 		"audit":   entries,
 	})
+}
+
+// HandleUpdateOrderAddress updates recipient and street address post-payment for delivery orders.
+func (h *OrderHandler) HandleUpdateOrderAddress(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	orderID := strings.TrimSpace(r.PathValue("id"))
+	if orderID == "" {
+		writeOrderError(w, http.StatusBadRequest, "Missing order ID")
+		return
+	}
+	existingOrder, ok := h.getAuthorizedOrder(w, r, orderID, false)
+	if !ok {
+		return
+	}
+	var req models.OrderAddressUpdateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeOrderError(w, http.StatusBadRequest, "Invalid address payload")
+		return
+	}
+	updated, err := h.svc.UpdateOrderShippingAddress(orderID, &req)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidAddressUpdate):
+			writeOrderError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, service.ErrOrderNotEditable):
+			writeOrderError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, service.ErrOrderNotFound):
+			writeOrderError(w, http.StatusNotFound, "Order not found")
+		default:
+			log.Printf("UpdateOrderShippingAddress(%s) failed: %v", orderID, err)
+			writeOrderError(w, http.StatusInternalServerError, "Could not update order shipping address")
+		}
+		return
+	}
+	if req.SaveToProfile && h.profileSvc != nil && existingOrder.CheckoutUserID != "" {
+		existingAddresses, addrErr := h.profileSvc.GetAddresses(existingOrder.CheckoutUserID)
+		if addrErr == nil {
+			duplicate := false
+			for _, addr := range existingAddresses {
+				if strings.EqualFold(strings.TrimSpace(addr.AddressLine), strings.TrimSpace(updated.ShippingAddress)) &&
+					strings.TrimSpace(addr.ZIPCode) == strings.TrimSpace(updated.ShippingZIPCode) {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				_ = h.profileSvc.CreateAddress(&models.Address{
+					UserID:      existingOrder.CheckoutUserID,
+					FullName:    updated.ShippingName,
+					Phone:       updated.ShippingPhone,
+					AddressLine: updated.ShippingAddress,
+					City:        updated.ShippingCity,
+					State:       updated.ShippingState,
+					ZIPCode:     updated.ShippingZIPCode,
+					IsDefault:   len(existingAddresses) == 0,
+				})
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(updated)
 }

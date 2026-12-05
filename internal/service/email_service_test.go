@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 
@@ -50,15 +51,15 @@ func TestEmailService_MockModeSend(t *testing.T) {
 	}
 
 	order := &models.Order{
-		ID:            "ORD_123456",
-		CustomerEmail: "customer@example.com",
-		ShippingName:  "Sunku Saarthak",
-		TotalAmount:   1098.0,
-		DiscountAmt:   100.0,
-		CouponCode:    "FESTIVE100",
-		Status:        "paid",
-		CheckoutType:  "delivery",
-		PaymentMethod: "online",
+		ID:              "ORD_123456",
+		CustomerEmail:   "customer@example.com",
+		ShippingName:    "Sunku Saarthak",
+		TotalAmount:     1098.0,
+		DiscountAmt:     100.0,
+		CouponCode:      "FESTIVE100",
+		Status:          "paid",
+		CheckoutType:    "delivery",
+		PaymentMethod:   "online",
 		ShippingAddress: "Villa 42, Palm Meadows",
 		ShippingCity:    "Hyderabad",
 		ShippingState:   "Telangana",
@@ -321,8 +322,8 @@ func TestEmailDeliveryMethodTakesPrecedenceOverAddress(t *testing.T) {
 }
 
 func TestEmailService_LiveSMTPVerification(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping live SMTP test in short mode")
+	if testing.Short() || os.Getenv("TET_TEST_LIVE_SMTP") != "1" {
+		t.Skip("set TET_TEST_LIVE_SMTP=1 to verify a live SMTP connection")
 	}
 	_ = godotenv.Load("../../.env")
 	cfg := config.LoadConfig()

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import { Play, Heart, Eye, ShoppingBag, X, ExternalLink, Loader2, Check } from 'lucide-react';
 import { featuredReels as defaultReels, INSTAGRAM_HANDLE, INSTAGRAM_PROFILE_URL } from '../../data/instagramReels';
+import { useCookieChoice } from '../../utils/cookieChoice';
 import ImageWithSkeleton from '../ImageWithSkeleton';
 import { getOptimizedImageUrl } from '../../utils/imageHelper';
 
@@ -86,6 +87,7 @@ const normalizeReel = (r, productsGlobal = []) => {
 };
 
 const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart }) => {
+    const allowOptionalCookies = useCookieChoice() === 'optional';
     const navigate = useNavigate();
     const handle = instagramConfig?.handle || INSTAGRAM_HANDLE;
     const profileUrl = instagramConfig?.profile_url || INSTAGRAM_PROFILE_URL;
@@ -157,7 +159,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
 
     // Resolve direct progressive MP4 video URL for inline mobile and desktop playback
     useEffect(() => {
-        if (!activeReel) return;
+        if (!activeReel || !allowOptionalCookies) return;
 
         const code = activeReel.reelCode || extractReelCode(activeReel.instagramUrl);
         if (!code) return;
@@ -167,30 +169,28 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
             return;
         }
 
-        let isMounted = true;
+        const controller = new AbortController();
         setVideoLoading(true);
 
-        fetch(`/api/reels/video-url?code=${encodeURIComponent(code)}`)
+        fetch(`/api/reels/video-url?code=${encodeURIComponent(code)}`, { signal: controller.signal })
             .then(res => {
                 if (!res.ok) throw new Error('Failed to resolve reel video');
                 return res.json();
             })
             .then(data => {
-                if (isMounted && data.videoUrl) {
+                if (!controller.signal.aborted && data.videoUrl) {
                     setVideoCache(prev => ({ ...prev, [code]: data.videoUrl }));
                 }
             })
             .catch(err => {
-                console.warn('Could not resolve direct reel video:', err);
+                if (!controller.signal.aborted) console.warn('Could not resolve direct reel video:', err);
             })
             .finally(() => {
-                if (isMounted) setVideoLoading(false);
+                if (!controller.signal.aborted) setVideoLoading(false);
             });
 
-        return () => {
-            isMounted = false;
-        };
-    }, [activeReel, videoCache]);
+        return () => controller.abort();
+    }, [activeReel, allowOptionalCookies, videoCache]);
 
     const activeVideoUrl = activeReel 
         ? (activeReel.videoUrl || videoCache[activeReel.reelCode || extractReelCode(activeReel.instagramUrl)] || '') 
@@ -393,7 +393,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
                         <div className="reel-modal-video-side">
                             {!isMobile ? (
                                 // Desktop Web: Official Instagram iframe player (plays inline flawlessly on desktop web)
-                                activeReel.reelCode ? (
+                                allowOptionalCookies && activeReel.reelCode ? (
                                     <iframe
                                         src={`https://www.instagram.com/reel/${activeReel.reelCode}/embed`}
                                         title={activeReel.title}
@@ -410,7 +410,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
                                 )
                             ) : (
                                 // Mobile Web: Native video if available, or direct high-res card with watch link
-                                activeVideoUrl ? (
+                                allowOptionalCookies && activeVideoUrl ? (
                                     <div className="reel-video-wrapper">
                                         <video
                                             key={activeVideoUrl}

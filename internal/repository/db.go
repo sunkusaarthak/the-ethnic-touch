@@ -11,6 +11,9 @@ import (
 )
 
 func InitDB(cfg *config.Config) (*sql.DB, error) {
+	if cfg.Production && cfg.DBSSLMode != "verify-full" {
+		return nil, fmt.Errorf("production requires DB_SSLMODE=verify-full")
+	}
 	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
 		cfg.DBHost, cfg.DBPort, cfg.DBUser, cfg.DBPassword, cfg.DBName, cfg.DBSSLMode)
 	log.Printf("Connecting to DB: host=%s port=%s user=%s dbname=%s sslmode=%s", cfg.DBHost, cfg.DBPort, cfg.DBUser, cfg.DBName, cfg.DBSSLMode)
@@ -169,6 +172,13 @@ func runMigrations(db *sql.DB) error {
 			role TEXT NOT NULL DEFAULT 'employee',
 			created_at TEXT DEFAULT CURRENT_TIMESTAMP
 		);`,
+		`CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+            endpoint TEXT PRIMARY KEY,
+            email TEXT NOT NULL,
+            auth_key TEXT NOT NULL,
+            client_key TEXT NOT NULL
+        );`,
+		`CREATE INDEX IF NOT EXISTS admin_push_subscriptions_email ON admin_push_subscriptions (email);`,
 	}
 
 	for _, q := range queries {
@@ -178,6 +188,30 @@ func runMigrations(db *sql.DB) error {
 	}
 
 	alterQueries := []string{
+		`CREATE TABLE IF NOT EXISTS shopping_drops (
+            slug TEXT PRIMARY KEY, title TEXT NOT NULL, starts_at TIMESTAMPTZ NOT NULL, ends_at TIMESTAMPTZ NOT NULL,
+            product_ids TEXT[] NOT NULL, published BOOLEAN NOT NULL, CHECK (ends_at > starts_at)
+        );`,
+		`CREATE TABLE IF NOT EXISTS shopping_alerts (
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL,
+            product_id TEXT REFERENCES products(id) ON DELETE CASCADE, size TEXT NOT NULL DEFAULT '',
+            drop_slug TEXT REFERENCES shopping_drops(slug) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(), available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            attempts INTEGER NOT NULL DEFAULT 0, retry_until TIMESTAMPTZ, sent_at TIMESTAMPTZ, failed_at TIMESTAMPTZ,
+            CHECK ((product_id IS NOT NULL AND drop_slug IS NULL AND size <> '') OR
+                   (product_id IS NULL AND drop_slug IS NOT NULL AND size = ''))
+        );`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS shopping_alert_requests ON shopping_alerts
+            (user_id, COALESCE(product_id, ''), size, COALESCE(drop_slug, '')) WHERE sent_at IS NULL AND failed_at IS NULL;`,
+		`CREATE INDEX IF NOT EXISTS shopping_alert_due ON shopping_alerts(available_at) WHERE sent_at IS NULL AND failed_at IS NULL;`,
+		`ALTER TABLE shopping_alerts ADD COLUMN IF NOT EXISTS restocked_at TIMESTAMPTZ;`,
+		`CREATE TABLE IF NOT EXISTS promotional_email_preferences (
+			user_id TEXT PRIMARY KEY, email TEXT NOT NULL, consented_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		);`,
+
+		`ALTER TABLE products ADD COLUMN IF NOT EXISTS fit JSONB NOT NULL DEFAULT '{}';`,
+		`ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS fit TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS reviewer_uid TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE products ADD COLUMN IF NOT EXISTS sizes TEXT DEFAULT 'S,M,L,XL';`,
 		`ALTER TABLE products ADD COLUMN IF NOT EXISTS sizes_stock TEXT DEFAULT '{}';`,
 		`ALTER TABLE order_items ADD COLUMN IF NOT EXISTS size TEXT DEFAULT '';`,
@@ -261,6 +295,23 @@ func runMigrations(db *sql.DB) error {
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS dispatch_error TEXT;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS spin_tickets_awarded INT NOT NULL DEFAULT 0;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_checked_at TIMESTAMPTZ;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_user_id TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_fingerprint TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS address_reminder_count INT NOT NULL DEFAULT 0;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS last_address_reminder_at TIMESTAMPTZ;`,
+		`CREATE TABLE IF NOT EXISTS checkout_attempt_leases (
+			order_id TEXT PRIMARY KEY, lease_id TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS order_payment_resolution (
+			order_id TEXT PRIMARY KEY REFERENCES orders(id), action TEXT NOT NULL, admin_email TEXT NOT NULL,
+			payment_id TEXT NOT NULL, refund_id TEXT NOT NULL DEFAULT '', resolved_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		);`,
+		`CREATE TABLE IF NOT EXISTS order_confirmation_jobs (
+			order_id TEXT REFERENCES orders(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+			available_at TIMESTAMPTZ NOT NULL DEFAULT now(), attempts INTEGER NOT NULL DEFAULT 0,
+			completed_at TIMESTAMPTZ, email_order JSONB, PRIMARY KEY (order_id, kind)
+		);`,
+		`CREATE INDEX IF NOT EXISTS order_confirmation_jobs_due ON order_confirmation_jobs(available_at) WHERE completed_at IS NULL;`,
 		`CREATE TABLE IF NOT EXISTS order_tracking_events (
 			order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
 			status TEXT NOT NULL,
@@ -279,6 +330,29 @@ func runMigrations(db *sql.DB) error {
 			notes TEXT DEFAULT ''
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_preorder_pickup_audit_order_id ON preorder_pickup_audit(order_id);`,
+		`CREATE TABLE IF NOT EXISTS order_review_spins (
+			order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+			user_id TEXT NOT NULL DEFAULT '',
+			customer_email TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'pending',
+			review_id INT,
+			rated_product_id TEXT NOT NULL DEFAULT '',
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			completed_at TIMESTAMPTZ
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_order_review_spins_user_pending ON order_review_spins(user_id, created_at DESC) WHERE status = 'pending';`,
+		`INSERT INTO order_review_spins (order_id, user_id, customer_email)
+		 SELECT o.id, o.checkout_user_id, COALESCE(o.customer_email, '')
+		 FROM orders o
+		 WHERE o.checkout_user_id <> ''
+		   AND o.status NOT IN ('pending', 'cancelled', 'payment_failed', 'payment_review')
+		   AND (CASE WHEN o.created_at ~ '^\d{4}-\d{2}-\d{2}T' THEN o.created_at::timestamptz ELSE NULL END) >= NOW() - INTERVAL '7 days'
+		   AND NOT EXISTS (
+		       SELECT 1 FROM product_reviews pr
+		       JOIN order_items oi ON oi.order_id = o.id
+		       WHERE pr.reviewer_uid = o.checkout_user_id AND pr.product_id = oi.product_id
+		   )
+		 ON CONFLICT (order_id) DO NOTHING;`,
 	}
 	for _, q := range alterQueries {
 		if _, err := db.Exec(q); err != nil {
@@ -299,7 +373,7 @@ func seedData(db *sql.DB) error {
 		('3', 'Lavender Dream Tunic', 'Indo-western fusion tunic in soft lavender. Premium georgette fabric.', 8999, './images/kurthi_lavender.png', 8, 'Tunic');
 		`
 		db.Exec(seedQuery)
-		
+
 		_, err := db.Exec(`
 		UPDATE products SET 
 			collection = 'Festive Glow', fabric = 'Silk', color = 'Peach', 

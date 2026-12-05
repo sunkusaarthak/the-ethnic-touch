@@ -5,7 +5,7 @@ import Cart from '../pages/Cart';
 import Home from '../pages/Home';
 import Shop from '../pages/Shop';
 
-const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onSearchSubmit, globalSearch, setGlobalSearch, profileIncomplete }) => {
+const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onSearchSubmit, globalSearch, setGlobalSearch, profileIncomplete, pendingReviewCount = 0, unseenReviewCount = 0 }) => {
     const [animateCart, setAnimateCart] = useState(false);
     const [animateWishlist, setAnimateWishlist] = useState(false);
     const [isFocused, setIsFocused] = useState(false);
@@ -85,12 +85,16 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
                     className="mobile-hamburger-btn"
                     onClick={() => setMobileMenuOpen(true)}
                     aria-label="Open mobile menu"
+                    style={{ position: 'relative' }}
                 >
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <line x1="3" y1="12" x2="21" y2="12"></line>
                         <line x1="3" y1="6" x2="21" y2="6"></line>
                         <line x1="3" y1="18" x2="21" y2="18"></line>
                     </svg>
+                    {authUser && (profileIncomplete || unseenReviewCount > 0) && (
+                        <span style={{ position: 'absolute', top: '4px', right: '4px', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#d32f2f' }} aria-hidden="true"></span>
+                    )}
                 </button>
 
                 <Link to="/" onClick={() => { setGlobalSearch(''); setMobileMenuOpen(false); setMobileSearchOpen(false); }} className="logo" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', textDecoration: 'none' }}>
@@ -231,13 +235,13 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
 
                     {/* Profile / Account Badge */}
                     {authUser ? (
-                        <div className="desktop-icon-badge" style={{ position: 'relative', cursor: 'pointer', overflow: 'visible' }} ref={profileMenuRef} title={profileIncomplete ? "Profile Incomplete - Add Address" : "Profile"}>
+                        <div className="desktop-icon-badge" style={{ position: 'relative', cursor: 'pointer', overflow: 'visible' }} ref={profileMenuRef} title={unseenReviewCount > 0 ? "Rate your order to earn a free spin" : profileIncomplete ? "Profile Incomplete - Add Address" : "Profile"}>
                             <div onClick={() => setProfileMenuOpen(!profileMenuOpen)} style={{ display: 'flex', alignItems: 'center' }}>
                                 <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                                     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                                     <circle cx="12" cy="7" r="4" />
                                 </svg>
-                                {profileIncomplete && <span className="desktop-badge-dot"></span>}
+                                {(profileIncomplete || unseenReviewCount > 0) && <span className="desktop-badge-dot" aria-label="Action needed in profile"></span>}
                             </div>
 
                             {profileMenuOpen && (
@@ -248,7 +252,7 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
                                     background: '#fff',
                                     borderRadius: '12px',
                                     boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
-                                    width: '220px',
+                                    width: '240px',
                                     zIndex: 100,
                                     border: '1px solid #EAE6E1',
                                     padding: '0.5rem 0'
@@ -257,8 +261,19 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
                                         <div style={{ fontSize: '0.8rem', color: '#8F5E36', fontWeight: 600 }}>Hi, {authUser.displayName?.split(' ')[0] || 'There'}</div>
                                     </div>
                                     <Link to="/profile" onClick={() => setProfileMenuOpen(false)} style={{ display: 'block', padding: '0.65rem 1rem', fontSize: '0.85rem', color: '#2D2A26', textDecoration: 'none' }}>
-                                        My Profile & Orders
+                                        My Profile &amp; Orders
                                     </Link>
+                                    {pendingReviewCount > 0 && (
+                                        <Link to="/rate-orders" onClick={() => setProfileMenuOpen(false)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.65rem 1rem', fontSize: '0.85rem', color: '#8F5E36', textDecoration: 'none', background: '#FAF3ED', fontWeight: 600 }}>
+                                            <span>Rate Orders · Free Spin</span>
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                <span style={{ fontSize: '0.72rem', color: '#8F5E36' }}>{pendingReviewCount}</span>
+                                                {unseenReviewCount > 0 && (
+                                                    <span aria-label="Unseen pending order ratings" style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#d32f2f' }}></span>
+                                                )}
+                                            </span>
+                                        </Link>
+                                    )}
                                     {profileIncomplete && (
                                         <Link to="/profile?action=add_address" onClick={() => setProfileMenuOpen(false)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.65rem 1rem', fontSize: '0.85rem', color: '#d32f2f', textDecoration: 'none', background: '#FDF5F5', fontWeight: 500 }}>
                                             Add Address
@@ -463,12 +478,31 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
                                 </Link>
 
                                 {authUser ? (
-                                    <Link to="/profile" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
-                                        <div className="drawer-item-icon">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
-                                        </div>
-                                        <span className="drawer-item-label">My Profile & Orders</span>
-                                    </Link>
+                                    <>
+                                        <Link to="/profile" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
+                                            <div className="drawer-item-icon">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+                                            </div>
+                                            <span className="drawer-item-label">My Profile &amp; Orders</span>
+                                            {profileIncomplete && (
+                                                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#d32f2f', marginLeft: 'auto' }}></span>
+                                            )}
+                                        </Link>
+                                        {pendingReviewCount > 0 && (
+                                            <Link to="/rate-orders" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item" style={{ background: '#FAF3ED', color: '#8F5E36' }}>
+                                                <div className="drawer-item-icon">
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="#D4A373" stroke="#8F5E36" strokeWidth="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                                                </div>
+                                                <span className="drawer-item-label">Rate Orders · Free Spin</span>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
+                                                    {unseenReviewCount > 0 && (
+                                                        <span aria-label="Unseen pending order ratings" style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#d32f2f' }}></span>
+                                                    )}
+                                                    <span className="drawer-badge-pill">{pendingReviewCount}</span>
+                                                </span>
+                                            </Link>
+                                        )}
+                                    </>
                                 ) : (
                                     <Link to="/auth" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
                                         <div className="drawer-item-icon">

@@ -4,30 +4,33 @@ import { Sparkles, Heart, Plus, ArrowRight } from 'lucide-react';
 import ImageWithSkeleton from '../ImageWithSkeleton';
 import ProductSkeletonGrid from '../ProductSkeletonGrid';
 import SizeSelectionModal from '../SizeSelectionModal';
+import { productDiscountPercent, saleProduct, useSale } from '../../context/SaleContext';
 
 const STANDARD_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
 
 const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
+    const { sale } = useSale();
     const [activeTab, setActiveTab] = useState('trending');
     const [selectedProductForSize, setSelectedProductForSize] = useState(null);
     const [selectedSize, setSelectedSize] = useState('');
 
     const filteredProducts = useMemo(() => {
         if (!products || products.length === 0) return [];
+        const withSale = products.map(p => saleProduct(p, sale));
 
         switch (activeTab) {
             case 'bestSeller':
-                return products.filter(p => p.isBestSeller).slice(0, 8);
+                return withSale.filter(p => p.isBestSeller).slice(0, 8);
             case 'newArrival':
-                return products.filter(p => p.isNewArrival).slice(0, 8);
+                return withSale.filter(p => p.isNewArrival).slice(0, 8);
             case 'under500':
-                return products.filter(p => Number(p.price) <= 500).slice(0, 8);
+                return withSale.filter(p => Number(p.price) <= 500).slice(0, 8);
             case 'trending':
             default:
                 // Show mix of best sellers and featured pieces
-                return products.slice(0, 8);
+                return withSale.slice(0, 8);
         }
-    }, [products, activeTab]);
+    }, [products, activeTab, sale]);
 
     const handleOpenSizeModal = (product, e) => {
         e.preventDefault();
@@ -102,6 +105,7 @@ const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
                     {filteredProducts.map((product) => {
                         const isWished = wishlist && wishlist.some(item => item.id === product.id);
                         const slug = product.name ? product.name.toLowerCase().replace(/[\s\/]+/g, '-') : '';
+                        const discountPercent = productDiscountPercent(product);
 
                         return (
                             <div key={product.id} className="advanced-product-card">
@@ -119,6 +123,9 @@ const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
 
                                         {/* Micro Badges */}
                                         <div className="product-card-badges">
+                                            {discountPercent > 0 && (
+                                                <span className="micro-badge" style={{ background: '#8F3224', color: '#FFFFFF' }}>{discountPercent}% OFF</span>
+                                            )}
                                             {product.isNewArrival && (
                                                 <span className="micro-badge badge-new">New Loom</span>
                                             )}
@@ -145,11 +152,11 @@ const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
                                         
                                         <div className="advanced-product-price-row">
                                             <span className="current-price">₹{Number(product.price).toLocaleString('en-IN')}</span>
-                                            {Boolean(product.originalPrice && Number(product.originalPrice) > Number(product.price)) && (
+                                            {discountPercent > 0 && (
                                                 <>
                                                     <span className="original-price">₹{Number(product.originalPrice).toLocaleString('en-IN')}</span>
                                                     <span className="discount-tag">
-                                                        {Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)}% OFF
+                                                        {discountPercent}% OFF
                                                     </span>
                                                 </>
                                             )}

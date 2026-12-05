@@ -501,12 +501,7 @@ func (h *ConfigHandler) HandleFetchInstagramThumbnail(w http.ResponseWriter, r *
 	if reelCode != "" {
 		if v, vErr := fetchInstaVideoURL(reelCode); vErr == nil {
 			videoURL = v
-			reelVideoCacheMu.Lock()
-			reelVideoCache[reelCode] = cachedReelVideo{
-				url:       v,
-				expiresAt: time.Now().Add(24 * time.Hour),
-			}
-			reelVideoCacheMu.Unlock()
+			cacheReelVideo(reelCode, v)
 		}
 	}
 
@@ -527,6 +522,8 @@ type cachedReelVideo struct {
 var (
 	reelVideoCache   = make(map[string]cachedReelVideo)
 	reelVideoCacheMu sync.RWMutex
+	reelCodePattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	reelFetchSlots   = make(chan struct{}, 6)
 )
 
 // HandleGetInstagramReelVideo resolves direct playable MP4 video stream from an Instagram Reel code/URL
@@ -546,8 +543,8 @@ func (h *ConfigHandler) HandleGetInstagramReelVideo(w http.ResponseWriter, r *ht
 		}
 	}
 
-	if code == "" {
-		http.Error(w, "Missing reel code or url parameter", http.StatusBadRequest)
+	if !reelCodePattern.MatchString(code) {
+		http.Error(w, "Invalid reel code", http.StatusBadRequest)
 		return
 	}
 
@@ -567,19 +564,20 @@ func (h *ConfigHandler) HandleGetInstagramReelVideo(w http.ResponseWriter, r *ht
 	reelVideoCacheMu.RUnlock()
 
 	// Fetch directly from Instagram embed
+	select {
+	case reelFetchSlots <- struct{}{}:
+		defer func() { <-reelFetchSlots }()
+	default:
+		http.Error(w, "Reel lookup is busy", http.StatusTooManyRequests)
+		return
+	}
 	videoURL, err := fetchInstaVideoURL(code)
 	if err != nil {
 		http.Error(w, "Failed to resolve reel video: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 
-	// Cache for 24 hours
-	reelVideoCacheMu.Lock()
-	reelVideoCache[code] = cachedReelVideo{
-		url:       videoURL,
-		expiresAt: time.Now().Add(24 * time.Hour),
-	}
-	reelVideoCacheMu.Unlock()
+	cacheReelVideo(code, videoURL)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -590,10 +588,42 @@ func (h *ConfigHandler) HandleGetInstagramReelVideo(w http.ResponseWriter, r *ht
 	})
 }
 
+func cacheReelVideo(code, videoURL string) {
+	// Cache for 24 hours
+	reelVideoCacheMu.Lock()
+	now := time.Now()
+	var oldestCode string
+	var oldestExpiry time.Time
+	for key, entry := range reelVideoCache {
+		if !now.Before(entry.expiresAt) {
+			delete(reelVideoCache, key)
+		} else if oldestCode == "" || entry.expiresAt.Before(oldestExpiry) {
+			oldestCode, oldestExpiry = key, entry.expiresAt
+		}
+	}
+	if len(reelVideoCache) >= 256 {
+		delete(reelVideoCache, oldestCode)
+	}
+	reelVideoCache[code] = cachedReelVideo{
+		url:       videoURL,
+		expiresAt: now.Add(24 * time.Hour),
+	}
+	reelVideoCacheMu.Unlock()
+
+}
+
 func fetchInstaVideoURL(reelCode string) (string, error) {
 	embedURL := fmt.Sprintf("https://www.instagram.com/reel/%s/embed/", reelCode)
 
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := &http.Client{
+		Timeout: 12 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 || req.URL.Scheme != "https" || req.URL.Host != "www.instagram.com" || req.URL.User != nil {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
 	req, err := http.NewRequest("GET", embedURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("invalid request: %w", err)
@@ -607,9 +637,16 @@ func fetchInstaVideoURL(reelCode string) (string, error) {
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	const maxEmbedBytes = 2 << 20
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Instagram embed returned status %d", resp.StatusCode)
+	}
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxEmbedBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("failed to read response: %w", err)
+	}
+	if len(bodyBytes) > maxEmbedBytes {
+		return "", fmt.Errorf("Instagram embed exceeds byte limit")
 	}
 
 	bodyStr := string(bodyBytes)
@@ -670,7 +707,7 @@ func (h *ConfigHandler) HandleSyncAllInstagramThumbnails(w http.ResponseWriter, 
 
 var (
 	instaHTTPTransport http.RoundTripper = nil
-	instaLookupIP                         = net.LookupIP
+	instaLookupIP                        = net.LookupIP
 )
 
 func isAllowedInstagramHost(hostname string) bool {
@@ -681,8 +718,8 @@ func isAllowedInstagramHost(hostname string) bool {
 	allowedExact := map[string]bool{
 		"instagram.com":     true,
 		"www.instagram.com": true,
-		"instagr.am":         true,
-		"www.instagr.am":     true,
+		"instagr.am":        true,
+		"www.instagr.am":    true,
 	}
 	return allowedExact[hostname]
 }

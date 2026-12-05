@@ -9,32 +9,18 @@ const firebaseConfig = {
     projectId: "the-ethnic-touch",
     storageBucket: "the-ethnic-touch.firebasestorage.app",
     messagingSenderId: "565024605742",
-    appId: "1:565024605742:web:0452b9b88a65be9d67c1bf"
+    appId: "1:565024605742:web:0452b9b88a65be9d67c1bf",
+    ...window.__ENV__?.FIREBASE_CONFIG
 };
 
 const getApiBaseUrl = () => {
-    try {
-        const urlParams = new URLSearchParams(window.location.search);
-        const backendParam = urlParams.get('backend');
-        if (backendParam) {
-            localStorage.setItem('ADMIN_API_BASE_URL', backendParam);
-            return backendParam.replace(/\/+$/, '');
-        }
-    } catch (_) { }
-
-    try {
-        const stored = localStorage.getItem('ADMIN_API_BASE_URL');
-        if (stored) {
-            return stored.replace(/\/+$/, '');
-        }
-    } catch (_) { }
-
-    // 3. Render environment variable (injected at build time into window.__ENV__)
+    // Only deployment configuration can select the authenticated API origin.
     if (window.__ENV__ && window.__ENV__.VITE_API_BASE_URL) {
         return window.__ENV__.VITE_API_BASE_URL.replace(/\/+$/, '');
     }
 
-    if (window.location.hostname.includes('onrender.com') || window.location.hostname.includes('theethnictouch.com')) {
+    if (window.location.hostname.endsWith('.onrender.com') ||
+        window.location.hostname === 'theethnictouch.com' || window.location.hostname.endsWith('.theethnictouch.com')) {
         return 'https://tet-backend-1.onrender.com';
     }
 
@@ -52,6 +38,16 @@ window.escapeHTML = function (str) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 };
+
+function safeMediaURL(value) {
+    try {
+        const url = new URL(value, window.location.origin);
+        return url.protocol === 'https:' || (url.protocol === 'http:' && url.origin === window.location.origin)
+            ? escapeHTML(url.href) : '';
+    } catch {
+        return '';
+    }
+}
 
 let auth;
 
@@ -99,8 +95,14 @@ function initAdminApp() {
 
     const logoutAdmin = document.getElementById('logoutAdminBtn');
     if (logoutAdmin) {
-        logoutAdmin.addEventListener('click', () => {
-            if (auth) auth.signOut();
+        logoutAdmin.addEventListener('click', async () => {
+            try {
+                await window.disableAdminOrderAlertsOnLogout?.();
+            } catch {
+                showAdminAlert('Could not disconnect this device from order alerts. Try signing out again.', 'Sign-out interrupted', 'error');
+                return;
+            }
+            if (auth) await auth.signOut();
             localStorage.removeItem('adminToken');
             window.location.reload();
         });
@@ -132,7 +134,7 @@ if (document.readyState === 'loading') {
 async function loadStaff() {
     const tbody = document.querySelector('#staffTable tbody');
     if (!tbody) return;
-    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">Loading...</td></tr>';
+    tbody.innerHTML = loadingRow(4, 'Loading team members');
 
     try {
         const res = await fetch(API_BASE_URL + '/api/admin/staff', { headers: getAuthHeader() });
@@ -148,18 +150,19 @@ async function loadStaff() {
         staff.forEach(s => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td data-label="Staff Email"><strong>${s.email}</strong></td>
-                <td data-label="Role"><span style="background: ${s.role === 'admin' ? '#e1f5fe' : '#f5f5f5'}; color: ${s.role === 'admin' ? '#0277bd' : '#666'}; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; font-weight: 500;">${s.role.toUpperCase()}</span></td>
+                <td data-label="Staff Email"><strong>${escapeHTML(s.email)}</strong></td>
+                <td data-label="Role"><span style="background: ${s.role === 'admin' ? '#e1f5fe' : '#f5f5f5'}; color: ${s.role === 'admin' ? '#0277bd' : '#666'}; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; font-weight: 500;">${escapeHTML(s.role.toUpperCase())}</span></td>
                 <td data-label="Added On">${s.createdAt ? new Date(s.createdAt).toLocaleDateString() : '-'}</td>
                 <td data-label="Actions" style="text-align:right;">
-                    <button class="btn-sm" style="background:#e53e3e; color:#fff; border:none; padding:4px 12px; border-radius:6px; cursor:pointer;" onclick="deleteStaff('${s.email}')">Remove</button>
+                    <button class="btn-sm" style="background:#e53e3e; color:#fff; border:none; padding:4px 12px; border-radius:6px; cursor:pointer;" data-action="deleteStaff">Remove</button>
                 </td>
             `;
+            tr.querySelector('[data-action="deleteStaff"]').addEventListener('click', () => deleteStaff(s.email));
             tbody.appendChild(tr);
         });
     } catch (err) {
         console.error(err);
-        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:red;">${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:red;">${escapeHTML(err.message)}</td></tr>`;
     }
 }
 
@@ -306,7 +309,7 @@ function showAdminConfirm(message, title = "Confirm Action", confirmText = "Conf
         const confirmBg = isDestructive ? '#dc2626' : '#8C5835';
         const iconBg = isDestructive ? '#fee2e2' : '#fef3c7';
         const iconColor = isDestructive ? '#dc2626' : '#d97706';
-        const iconChar = isDestructive ? '🗑' : '?';
+        const iconChar = isDestructive ? '!' : '?';
 
         modal.innerHTML = `
             <div style="background: #ffffff; border-radius: 18px; max-width: 440px; width: 100%; padding: 2rem 1.8rem; box-shadow: 0 20px 45px rgba(0,0,0,0.22); text-align: center; position: relative; font-family: inherit; box-sizing: border-box; animation: adminModalFadeIn 0.22s ease-out;">
@@ -639,7 +642,7 @@ function initAuthFlow() {
                     applyRoleBasedUI();
                     window.configureAdminOrderAlerts?.(user, API_BASE_URL);
 
-                    if (window.location.hash === '#orders') {
+                    if (window.location.hash === '#orders' || window.location.hash.startsWith('#order=')) {
                         handleUrlHashChange();
                     } else {
                         loadDashboard();
@@ -725,9 +728,8 @@ function initAuthFlow() {
 }
 
 function applyRoleBasedUI() {
+    document.querySelectorAll('.admin-only').forEach(el => el.hidden = currentUserRole === 'employee');
     if (currentUserRole === 'employee') {
-        const adminElements = document.querySelectorAll('.admin-only');
-        adminElements.forEach(el => el.style.display = 'none');
 
         // Force them to a safe tab if they were on an admin-only tab
         const activeTab = document.querySelector('.nav-menu li.active');
@@ -742,10 +744,18 @@ function applyRoleBasedUI() {
 // TABS & NAVIGATION
 // ==========================================
 function initTabs() {
-    const tabs = document.querySelectorAll('nav li');
+    const tabs = document.querySelectorAll('nav li[data-tab]');
     const contents = document.querySelectorAll('.tab-content');
 
     tabs.forEach(tab => {
+        tab.tabIndex = 0;
+        tab.setAttribute('role', 'button');
+        tab.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                tab.click();
+            }
+        });
         tab.addEventListener('click', (e) => {
             const target = tab.getAttribute('data-tab');
 
@@ -768,6 +778,7 @@ function initTabs() {
             // Close mobile off-canvas drawer
             document.body.classList.remove('sidebar-open');
 
+            window.scrollTo({ top: 0, behavior: 'instant' });
             updateHeaderActions(target);
             loadTabData(target);
         });
@@ -902,17 +913,43 @@ async function loadSiteSale() {
     }
 }
 
+// Labels passed here are fixed interface copy.
+function loadingPlaceholder(label) {
+    return `<span class="admin-placeholder" role="status"><span class="loading-caption">${label}</span><span aria-hidden="true" class="placeholder-lines"><i></i><i></i><i></i></span></span>`;
+}
+
+function loadingRow(columns, label) {
+    return `<tr><td colspan="${columns}">${loadingPlaceholder(label)}</td></tr>`;
+}
+
+async function loadFormPage(target, load) {
+    const page = document.getElementById('tab-' + target);
+    const previous = page.querySelector(':scope > .admin-placeholder');
+    if (previous) previous.remove();
+    page.insertAdjacentHTML('afterbegin', loadingPlaceholder('Loading settings'));
+    const placeholder = page.firstElementChild;
+    page.classList.add('loading-form');
+    try {
+        await load();
+    } finally {
+        if (placeholder.parentNode === page) {
+            placeholder.remove();
+            page.classList.remove('loading-form');
+        }
+    }
+}
+
 async function loadTabData(target) {
-    if (target === 'sales') loadSiteSale();
+    if (target === 'sales') return loadFormPage(target, loadSiteSale);
     if (target === 'dashboard') loadDashboard();
     if (target === 'products') loadProducts();
     if (target === 'orders') loadOrders();
     if (target === 'support') loadSupport();
     if (target === 'coupons') loadCoupons();
     if (target === 'reels') loadInstagramReels();
-    if (target === 'flashdrop') loadFlashDropConfig();
-    if (target === 'settings') loadSettings();
-    if (target === 'spinwin') loadSpinWin();
+    if (target === 'flashdrop') return loadFormPage(target, loadFlashDropConfig);
+    if (target === 'settings') return loadFormPage(target, loadSettings);
+    if (target === 'spinwin') return loadFormPage(target, loadSpinWin);
     if (target === 'profiles') loadProfiles();
     if (target === 'staff') loadStaff();
     if (target === 'preorder') {
@@ -931,6 +968,9 @@ async function loadTabData(target) {
 }
 
 async function loadDashboard() {
+    document.querySelectorAll('#tab-dashboard .stat-card .value').forEach(value => {
+        value.innerHTML = loadingPlaceholder('Loading total');
+    });
     try {
         const [products, orders, coupons] = await Promise.all([
             fetchJsonSafe('/api/products').catch(() => []),
@@ -962,7 +1002,7 @@ let loadedProductsMap = {};
 
 async function loadProducts() {
     const body = document.querySelector('#productsTable tbody');
-    body.innerHTML = '<tr><td colspan="8">Loading...</td></tr>';
+    body.innerHTML = loadingRow(8, 'Loading products');
 
     try {
         const products = await fetch(API_BASE_URL + '/api/products').then(r => r.json());
@@ -974,24 +1014,26 @@ async function loadProducts() {
             if (p.sizes && p.sizes.length) {
                 sizesDisplay = p.sizes.map(sz => {
                     const stk = (p.sizesStock && p.sizesStock[sz] !== undefined) ? p.sizesStock[sz] : 0;
-                    return `<span class="size-badge" style="display:inline-block; background:#fbf5eb; border:1px solid #f6dcb6; color:#a05d2c; margin:2px; padding:2px 6px; border-radius:4px; font-size:0.75rem; font-weight:600;">${sz} (${stk})</span>`;
+                    return `<span class="size-badge" style="display:inline-block; background:#fbf5eb; border:1px solid #f6dcb6; color:#a05d2c; margin:2px; padding:2px 6px; border-radius:4px; font-size:0.75rem; font-weight:600;">${escapeHTML(sz)} (${escapeHTML(stk)})</span>`;
                 }).join(' ');
             }
             const imageCount = (p.galleryImages && p.galleryImages.length) ? p.galleryImages.length : 1;
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td data-label="Image"><img src="${p.imageUrl}" style="width:44px; height:52px; border-radius:4px; object-fit:cover;"></td>
-                <td data-label="Product" style="font-weight:500">${p.name}${p.isPreorder ? ' <span style="display:inline-block; margin-left:6px; background:#f3e8ff; color:#7e22ce; padding:2px 7px; border-radius:12px; font-size:0.7rem; font-weight:700; border:1px solid #d8b4fe;">PREORDER</span>' : ''}</td>
-                <td data-label="Category"><span style="background:#f5f5f5; padding:2px 8px; border-radius:4px; font-size:0.8rem;">${p.category}</span></td>
+                <td data-label="Image"><img alt="" src="${safeMediaURL(p.imageUrl)}" style="width:44px; height:52px; border-radius:4px; object-fit:cover;"></td>
+                <td data-label="Product" style="font-weight:500">${escapeHTML(p.name)}${p.isPreorder ? ' <span style="display:inline-block; margin-left:6px; background:#f3e8ff; color:#7e22ce; padding:2px 7px; border-radius:12px; font-size:0.7rem; font-weight:700; border:1px solid #d8b4fe;">PREORDER</span>' : ''}</td>
+                <td data-label="Category"><span style="background:#f5f5f5; padding:2px 8px; border-radius:4px; font-size:0.8rem;">${escapeHTML(p.category)}</span></td>
                 <td data-label="Price">₹${p.price.toLocaleString('en-IN')}</td>
-                <td data-label="Stock">${p.stock}</td>
-                <td data-label="Sizes" style="font-size:0.85rem; color:#666;">${sizesDisplay}</td>
+                <td data-label="Stock">${escapeHTML(p.stock)}</td>
+                <td data-label="Sizes"><div class="inventory-sizes">${sizesDisplay}</div></td>
                 <td data-label="Photos" style="font-size:0.8rem; color:#888;">${imageCount} photo${imageCount !== 1 ? 's' : ''}</td>
                 <td data-label="Actions" style="text-align:right;">
-                    <button type="button" class="btn-sm" style="background:#2D2A26; color:#fff; border:none; padding:4px 12px; border-radius:6px; cursor:pointer; font-weight:500; font-size:0.76rem;" onclick="openEditProductModal('${p.id}')">Edit</button>
-                    <button type="button" class="btn-sm" style="background:#e53e3e; color:#fff; border:none; padding:4px 12px; border-radius:6px; cursor:pointer; font-weight:500; font-size:0.76rem; margin-left: 0.5rem;" onclick="deleteProduct('${p.id}')">Delete</button>
+                    <button type="button" class="btn-sm" style="background:#2D2A26; color:#fff; border:none; padding:4px 12px; border-radius:6px; cursor:pointer; font-weight:500; font-size:0.76rem;" data-action="openEditProductModal">Edit</button>
+                    <button type="button" class="btn-sm inventory-delete" style="background:#e53e3e; color:#fff; border:none; padding:4px 12px; border-radius:6px; cursor:pointer; font-weight:500; font-size:0.76rem; margin-left: 0.5rem;" data-action="deleteProduct">Delete</button>
                 </td>
             `;
+            tr.querySelector('[data-action="openEditProductModal"]').addEventListener('click', () => openEditProductModal(p.id));
+            tr.querySelector('[data-action="deleteProduct"]').addEventListener('click', () => deleteProduct(p.id));
             body.appendChild(tr);
         });
     } catch (err) {
@@ -1024,21 +1066,18 @@ function isHomeDeliveryOrder(order) {
     return order.fulfilmentType === 'PREORDER_HOME_DELIVERY' || order.checkoutType === 'delivery';
 }
 
+function orderFulfillmentLabel(order) {
+    if (order.fulfilmentType === 'PREORDER_STORE_PICKUP') return 'Preorder store pickup';
+    if (order.fulfilmentType === 'PREORDER_HOME_DELIVERY') return 'Preorder home delivery';
+    if (isHomeDeliveryOrder(order)) return 'Home delivery';
+    if (order.checkoutType === 'pickup') return 'Store pickup';
+    if (order.checkoutType === 'hyderabad_instant') return 'Hyderabad instant';
+    return order.checkoutType || 'Unspecified';
+}
+
 function renderSingleOrderRow(o, body) {
     const tr = document.createElement('tr');
     const date = new Date(o.createdAt).toLocaleDateString();
-
-    // Format order items list
-    const itemsStr = o.items ? o.items.map(it => `${it.productName || it.productId} (x${it.quantity})`).join(', ') : 'No Details';
-
-    // Determine tracking badge
-    let trackingStr = o.trackingNumber ? '' : `<span style="color:#777; font-style:italic">Pending checkout / paid dispatch</span>`;
-
-    if (o.checkoutType === 'pickup') {
-        trackingStr = `<span style="font-family:monospace; color:#6b4c35; font-weight:600">🏪 Store Pickup</span>` + (o.paymentMethod === 'offline_qr' ? ` <span style="font-size:0.75rem; background:#fff3cd; color:#856404; padding:2px 4px; border-radius:3px;">Offline QR</span>` : ' (Online)');
-    } else if (o.checkoutType === 'hyderabad_instant') {
-        trackingStr = `<div style="font-family:monospace; color:#bf7c00; font-weight:600">⚡ Hyderabad Instant</div>`;
-    }
 
     // Status label style
     let badgeBg = '#ffe0b2';
@@ -1068,24 +1107,32 @@ function renderSingleOrderRow(o, body) {
 
     const tdId = document.createElement('td');
     tdId.setAttribute('data-label', 'Order ID');
-    tdId.style.fontWeight = '500';
-    tdId.textContent = o.id || '';
-    tr.appendChild(tdId);
-
-    const tdActions = document.createElement('td');
-    tdActions.setAttribute('data-label', 'Actions');
     const details = document.createElement('button');
     details.type = 'button';
-    details.className = 'btn-secondary order-details-button';
-    details.textContent = 'More details';
+    details.className = 'order-reference';
+    details.textContent = o.id;
     details.setAttribute('aria-label', `More details for order ${o.id}`);
     details.addEventListener('click', () => openOrderInScanner(o.id));
-    tdActions.appendChild(details);
-    tr.appendChild(tdActions);
+    const placed = document.createElement('small');
+    placed.textContent = date;
+    tdId.append(details, placed);
+    tr.appendChild(tdId);
+
+    const isPickupOrder = o.checkoutType === 'pickup' || o.fulfilmentType === 'PREORDER_STORE_PICKUP';
+    const isAddressPending = !isPickupOrder &&
+        !['cancelled', 'payment_failed', 'refunded'].includes((o.status || '').toLowerCase()) &&
+        !(o.shippingAddress || '').trim();
 
     const tdEmail = document.createElement('td');
     tdEmail.setAttribute('data-label', 'Customer');
     tdEmail.textContent = o.customerEmail || '';
+    if (o.shippingPhone || o.shippingZipCode) {
+        const contactMeta = document.createElement('small');
+        contactMeta.style.display = 'block';
+        contactMeta.style.color = '#64748b';
+        contactMeta.textContent = [o.shippingPhone, o.shippingZipCode ? `PIN ${o.shippingZipCode}` : ''].filter(Boolean).join(' · ');
+        tdEmail.appendChild(contactMeta);
+    }
     tr.appendChild(tdEmail);
 
     const tdAmt = document.createElement('td');
@@ -1093,24 +1140,47 @@ function renderSingleOrderRow(o, body) {
     tdAmt.textContent = '₹' + (o.totalAmount || 0).toLocaleString('en-IN');
     tr.appendChild(tdAmt);
 
-    const tdItems = document.createElement('td');
-    tdItems.setAttribute('data-label', 'Items');
-    tdItems.style.cssText = 'font-size:0.9rem; color:#555; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
-    tdItems.title = itemsStr;
-    tdItems.textContent = itemsStr;
-    tr.appendChild(tdItems);
-
     const tdStatus = document.createElement('td');
     tdStatus.setAttribute('data-label', 'Status');
     const spanStatus = document.createElement('span');
     spanStatus.style.cssText = `padding:4px 8px; background:${badgeBg}; color:${badgeColor}; border-radius:4px; font-size:0.8rem; font-weight:500`;
-    spanStatus.textContent = statusLabel;
+    spanStatus.textContent = (statusLabel || 'Unknown').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
     tdStatus.appendChild(spanStatus);
-    tr.appendChild(tdStatus);
+    if (currentUserRole === 'admin' && o.status === 'payment_review') {
+        for (const [action, label] of [['fulfill', 'Restore order'], ['refund', 'Record refund']]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'order-reference';
+            button.textContent = label;
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try {
+                    await resolvePaymentReview(o.id, action);
+                } finally {
+                    button.disabled = false;
+                }
+            });
+            tdStatus.appendChild(button);
+        }
+    }
+
 
     const tdTracking = document.createElement('td');
     tdTracking.setAttribute('data-label', 'Tracking');
-    tdTracking.innerHTML = trackingStr;
+    const method = document.createElement('strong');
+    method.textContent = orderFulfillmentLabel(o);
+    tdTracking.appendChild(method);
+    if (o.checkoutType === 'pickup') {
+        const payment = document.createElement('small');
+        payment.textContent = o.paymentMethod === 'offline_qr' ? 'Offline QR' : 'Online payment';
+        tdTracking.appendChild(payment);
+    }
+    if (isAddressPending) {
+        const addrPending = document.createElement('div');
+        addrPending.style.cssText = 'display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;background:#FFF4E5;border:1px solid #F0CFA0;color:#7A4100;font-size:0.75rem;font-weight:600;';
+        addrPending.textContent = 'Address Pending';
+        tdTracking.appendChild(addrPending);
+    }
     if (o.checkoutType !== 'pickup' && o.trackingNumber) {
         const tracking = document.createElement('span');
         tracking.textContent = o.trackingNumber;
@@ -1131,56 +1201,84 @@ function renderSingleOrderRow(o, body) {
     if (currentUserRole === 'admin' && o.status === 'paid' && o.fulfilmentType === 'PREORDER_HOME_DELIVERY' && !o.trackingNumber) {
         const dispatch = document.createElement('button');
         dispatch.type = 'button';
-        dispatch.textContent = 'Dispatch ready preorder';
-        dispatch.addEventListener('click', () => triggerDelhiveryBatchPickup(o.id, dispatch));
+        if (isAddressPending) {
+            dispatch.disabled = true;
+            dispatch.title = 'Dispatch blocked until customer completes street address';
+            dispatch.textContent = 'Awaiting Address';
+        } else {
+            dispatch.textContent = 'Dispatch ready preorder';
+            dispatch.addEventListener('click', () => triggerDelhiveryBatchPickup(o.id, dispatch));
+        }
         tdTracking.appendChild(dispatch);
     }
     tr.appendChild(tdTracking);
 
-    const tdDate = document.createElement('td');
-    tdDate.setAttribute('data-label', 'Date');
-    tdDate.textContent = date;
-    tr.appendChild(tdDate);
-
+    tr.appendChild(tdStatus);
     body.appendChild(tr);
 }
 
+const orderFilters = document.querySelector('.order-filters');
+function closeOrderFilters() {
+    orderFilters.open = false;
+    orderFilters.querySelector('summary').focus();
+}
+document.getElementById('orderFiltersDone').addEventListener('click', closeOrderFilters);
+orderFilters.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && orderFilters.open) {
+        event.preventDefault();
+        closeOrderFilters();
+    }
+});
+document.addEventListener('click', event => {
+    if (orderFilters.open && !orderFilters.contains(event.target)) orderFilters.open = false;
+});
+orderFilters.addEventListener('focusout', event => {
+    if (event.relatedTarget && !orderFilters.contains(event.relatedTarget)) orderFilters.open = false;
+});
+
+orderFilters.addEventListener('change', () => loadOrders(true));
+let ordersReloadPending = false;
+
 async function loadOrders(reset = true) {
-    if (isLoadingOrders) return;
+    const view = orderFilters.querySelector('[name="orderView"]:checked');
+    const type = orderFilters.querySelector('[name="orderFulfillment"]:checked');
+    document.getElementById('orderViewSummary').textContent = [
+        view.labels[0].textContent.trim(), type.value === 'all' ? '' : type.labels[0].textContent.trim()
+    ].filter(Boolean).join(' · ');
+
+    if (isLoadingOrders) {
+        if (reset) ordersReloadPending = true;
+        return;
+    }
     isLoadingOrders = true;
 
     const body = document.querySelector('#ordersTable tbody');
     const loadMoreBtn = document.getElementById('btnLoadMoreOrders');
     const spinner = document.getElementById('ordersLoadingSpinner');
+    const footer = document.getElementById('ordersLazyLoadBar');
     const endMsg = document.getElementById('ordersEndMessage');
 
     if (reset) {
         ordersOffset = 0;
         hasMoreOrders = true;
         allAdminOrders = [];
-        body.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:1.8rem; color:#8C5835;"><span style="display:inline-block; width:16px; height:16px; border:2px solid #D4A373; border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:8px;"></span>Loading orders...</td></tr>';
-        if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+        body.innerHTML = loadingRow(5, 'Loading orders');
+        footer.style.display = 'none';
         if (endMsg) endMsg.style.display = 'none';
     }
 
-    if (spinner) spinner.style.display = 'inline-block';
+    if (spinner) spinner.style.display = reset ? 'none' : 'inline-block';
     if (loadMoreBtn) loadMoreBtn.style.display = 'none';
 
     try {
-        const filterEl = document.getElementById('ordersFilter');
-        const filterValue = filterEl ? filterEl.value : 'actual';
-
-        const typeFilterEl = document.getElementById('ordersTypeFilter');
-        const typeFilterValue = typeFilterEl ? typeFilterEl.value : 'all';
-
         const searchEl = document.getElementById('orderSearchInput');
         const searchValue = searchEl ? searchEl.value.trim() : '';
 
         const params = new URLSearchParams({
             limit: ORDERS_LIMIT.toString(),
             offset: ordersOffset.toString(),
-            status: filterValue,
-            type: typeFilterValue,
+            status: view.value,
+            type: type.value,
             search: searchValue
         });
 
@@ -1190,7 +1288,7 @@ async function loadOrders(reset = true) {
         if (reset) {
             body.innerHTML = '';
             if (orders.length === 0) {
-                body.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#999; padding:2rem;">No orders match the selected filter.</td></tr>';
+                body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#999; padding:2rem;">No orders match the selected filter.</td></tr>';
                 hasMoreOrders = false;
             }
         }
@@ -1215,14 +1313,19 @@ async function loadOrders(reset = true) {
             loadMoreBtn.style.display = hasMoreOrders ? 'inline-block' : 'none';
         }
 
+        footer.style.display = allAdminOrders.length ? 'flex' : 'none';
         setupOrdersIntersectionObserver();
     } catch (err) {
         if (reset) {
-            body.innerHTML = '<tr><td colspan="8" style="color:red; text-align:center; padding:1.5rem;">Failed to load orders or Unauthorized. Error: ' + window.escapeHTML(err.message) + '</td></tr>';
+            body.innerHTML = '<tr><td colspan="5" style="color:red; text-align:center; padding:1.5rem;">Failed to load orders or Unauthorized. Error: ' + window.escapeHTML(err.message) + '</td></tr>';
         }
     } finally {
         isLoadingOrders = false;
         if (spinner) spinner.style.display = 'none';
+        if (ordersReloadPending) {
+            ordersReloadPending = false;
+            await loadOrders(true);
+        }
     }
 }
 
@@ -1260,7 +1363,7 @@ window.handleOrderSearchInput = handleOrderSearchInput;
 
 async function triggerDelhiveryBatchPickup(orderId, rowButton) {
     const btn = rowButton || document.getElementById('btnDelhiveryBatch');
-    const originalText = btn ? btn.innerHTML : '🚚 Dispatch Delhivery Batch';
+    const originalText = btn ? btn.innerHTML : 'Dispatch Delhivery batch';
     const confirmPrompt = orderId ? `Is preorder ${orderId} ready to ship?` : 'Dispatch the next batch of paid delivery orders?';
     const confirmed = await showAdminConfirm(confirmPrompt, 'Dispatch Delivery Orders', 'Dispatch', 'Cancel');
     if (!confirmed) {
@@ -1269,7 +1372,7 @@ async function triggerDelhiveryBatchPickup(orderId, rowButton) {
     try {
         if (btn) {
             btn.disabled = true;
-            btn.innerHTML = '🚚 Dispatching...';
+            btn.innerHTML = 'Dispatching...';
         }
         const query = orderId ? `?orderId=${encodeURIComponent(orderId)}` : '';
         const res = await fetchJsonSafe(`/api/admin/delhivery/batch-pickup${query}`, {
@@ -1322,9 +1425,38 @@ async function resolveDelhiveryDispatch(orderId) {
 }
 
 
+async function resolvePaymentReview(orderId, action) {
+    let refundId = '';
+    if (action === 'refund') {
+        const value = await showAdminPrompt(
+            'After the full refund is processed in Razorpay, enter its refund ID.',
+            '', 'Record verified refund', 'Verify refund'
+        );
+        if (value === null) return;
+        refundId = value.trim();
+    } else {
+        const confirmed = await showAdminConfirm(
+            'Verify payment and reserve the original items again. If stock and the coupon are available, the order returns to fulfillment.',
+            'Restore paid order', 'Restore order', 'Cancel'
+        );
+        if (!confirmed) return;
+    }
+    try {
+        await fetchJsonSafe('/api/admin/orders/resolve-payment', {
+            method: 'POST',
+            headers: { ...getAuthHeader(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId, action, refundId })
+        });
+        await loadOrders();
+    } catch (err) {
+        showAdminAlert(err.message || 'Could not resolve this payment.', 'Payment review', 'error');
+    }
+}
+
 function resetProductFormState() {
     if (document.getElementById('p_is_preorder')) document.getElementById('p_is_preorder').checked = false;
     const form = document.getElementById('productForm');
+    document.getElementById('p_fit_preview').hidden = true;
     if (form) form.reset();
 
     const pIdInput = document.getElementById('p_id');
@@ -1381,6 +1513,12 @@ function openEditProductModal(productId) {
     document.getElementById('p_sku').value = p.sku || '';
     document.getElementById('p_color').value = p.color || '';
     document.getElementById('p_fabric').value = p.fabric || '';
+    document.getElementById('p_fit_notes').value = p.fit?.notes || '';
+    document.getElementById('p_opacity').value = p.fit?.opacity || '';
+    document.getElementById('p_model_height').value = p.fit?.modelHeightCm || '';
+    document.getElementById('p_model_size').value = p.fit?.modelSize || '';
+    document.getElementById('p_measurements').value = Object.entries(p.fit?.measurements || {})
+        .map(([size, row]) => [size, row.bustCm || '', row.hipCm || '', row.lengthCm || ''].join(', ')).join('\n');
     document.getElementById('p_sleeve').value = p.sleeveType || '';
     document.getElementById('p_neck').value = p.neckType || '';
     document.getElementById('p_pattern').value = p.pattern || '';
@@ -1427,7 +1565,7 @@ function openEditProductModal(productId) {
             row.className = 'gallery-img-row';
             row.style.cssText = 'display: flex; gap: 0.8rem; align-items: center; margin-bottom: 0.5rem;';
             row.innerHTML = `
-                <input type="text" class="gallery-img-input" value="${imgUrl}" placeholder="./images/angle${idx + 2}.png" style="flex: 1; padding: 0.7rem; border: 1px solid #eee; border-radius: 6px; box-sizing: border-box;">
+                <input type="text" class="gallery-img-input" value="${escapeHTML(imgUrl)}" placeholder="./images/angle${idx + 2}.png" style="flex: 1; padding: 0.7rem; border: 1px solid #eee; border-radius: 6px; box-sizing: border-box;">
                 <div style="position: relative;">
                     <button type="button" class="btn-secondary" style="padding: 0.7rem 1rem; font-size:0.85rem; cursor: pointer;">Upload</button>
                     <input type="file" accept="image/*" onchange="uploadGalleryRowFile(event, this)" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;">
@@ -1473,6 +1611,13 @@ async function handleAddProduct(e) {
         return;
     }
 
+    let fit;
+    try {
+        fit = readProductFit();
+    } catch (error) {
+        showAdminAlert(error.message, 'Check garment measurements', 'error');
+        return;
+    }
     const data = {
         id: productId || undefined,
         name: document.getElementById('p_name').value.trim(),
@@ -1489,6 +1634,7 @@ async function handleAddProduct(e) {
         originalPrice: parseFloat(document.getElementById('p_orig_price').value) || 0,
         color: document.getElementById('p_color').value.trim(),
         fabric: document.getElementById('p_fabric').value,
+        fit,
         sleeveType: document.getElementById('p_sleeve').value,
         neckType: document.getElementById('p_neck').value,
         pattern: document.getElementById('p_pattern').value,
@@ -1531,7 +1677,7 @@ async function handleAddCoupon(e) {
         type: document.getElementById('c_type').value,
         value: parseFloat(document.getElementById('c_value').value),
         minOrder: parseFloat(document.getElementById('c_min').value) || 0,
-        usageLimit: parseInt(document.getElementById('c_limit').value) || 100,
+        usageLimit: Number(document.getElementById('c_limit').value.trim() || '100'),
         isActive: true
     };
 
@@ -1558,7 +1704,7 @@ async function handleAddCoupon(e) {
 async function loadCoupons() {
     const tbody = document.querySelector('#couponsTable tbody');
     if (tbody) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 1.5rem; color: #888;">Loading store coupons...</td></tr>';
+        tbody.innerHTML = loadingRow(7, 'Loading coupons');
     }
 
     // 1. Load Homepage Coupon (VIP Voucher) from Homepage Config
@@ -1601,29 +1747,31 @@ async function loadCoupons() {
             const valDisplay = isPercentage ? `${c.value}%` : `₹${parseFloat(c.value).toLocaleString('en-IN')}`;
             const minDisplay = c.minOrder > 0 ? `₹${parseFloat(c.minOrder).toLocaleString('en-IN')}` : 'No Min';
             const usageDisplay = `${c.usedCount || 0} / ${c.usageLimit > 0 ? c.usageLimit : '∞'}`;
-            const statusBadge = (c.isActive !== false)
-                ? `<span style="background: #E8F5E9; color: #2E7D32; padding: 3px 8px; border-radius: 4px; font-size: 0.78rem; font-weight: 600;">Active</span>`
-                : `<span style="background: #FFEBEE; color: #C62828; padding: 3px 8px; border-radius: 4px; font-size: 0.78rem; font-weight: 600;">Inactive</span>`;
+            const status = !c.isActive ? 'Disabled' : c.available === false ? 'Unavailable' : 'Available';
+            const statusBadge = status === 'Available'
+                ? `<span style="background: #E8F5E9; color: #2E7D32; padding: 3px 8px; border-radius: 4px; font-size: 0.78rem; font-weight: 600;">${status}</span>`
+                : `<span style="background: #FFEBEE; color: #C62828; padding: 3px 8px; border-radius: 4px; font-size: 0.78rem; font-weight: 600;">${status}</span>`;
 
             tr.innerHTML = `
-                <td data-label="Coupon Code"><code style="font-weight: 700; color: #C49363; background: #FAF7F2; padding: 3px 8px; border-radius: 4px;">${c.code}</code></td>
-                <td data-label="Discount Type" style="text-transform: capitalize;">${c.type || 'Percentage'}</td>
-                <td data-label="Discount" style="font-weight: 600;">${valDisplay}</td>
+                <td data-label="Coupon Code"><code style="font-weight: 700; color: #C49363; background: #FAF7F2; padding: 3px 8px; border-radius: 4px;">${escapeHTML(c.code)}</code></td>
+                <td data-label="Discount Type" style="text-transform: capitalize;">${escapeHTML(c.type || 'Percentage')}</td>
+                <td data-label="Discount" style="font-weight: 600;">${escapeHTML(valDisplay)}</td>
                 <td data-label="Min Spend">${minDisplay}</td>
-                <td data-label="Usage">${usageDisplay}</td>
+                <td data-label="Uses across the store">${escapeHTML(usageDisplay)}</td>
                 <td data-label="Status">${statusBadge}</td>
                 <td data-label="Actions">
-                    <button type="button" onclick="deleteCoupon('${c.code}')" style="background: #FFF5F5; color: #C62828; border: 1px solid #FFCDD2; padding: 3px 8px; border-radius: 4px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">
+                    <button type="button" data-action="deleteCoupon" style="background: #FFF5F5; color: #C62828; border: 1px solid #FFCDD2; padding: 3px 8px; border-radius: 4px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">
                         Delete
                     </button>
                 </td>
             `;
+            tr.querySelector('[data-action="deleteCoupon"]').addEventListener('click', () => deleteCoupon(c.code));
             tbody.appendChild(tr);
         });
     } catch (err) {
         console.error("Failed to load coupons:", err);
         if (tbody) {
-            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: #E53E3E; padding: 1.5rem;">Failed to load coupons: ${err.message}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: #E53E3E; padding: 1.5rem;">Failed to load coupons: ${escapeHTML(err.message)}</td></tr>`;
         }
     }
 }
@@ -1734,7 +1882,7 @@ async function loadSettings() {
         return;
     }
 
-    body.innerHTML = '<tr><td colspan="5">Loading tiers...</td></tr>';
+    body.innerHTML = loadingRow(5, 'Loading reward tiers');
 
     try {
         console.log("[SETTINGS DIAG] Fetching /api/gift-tiers...");
@@ -1750,7 +1898,7 @@ async function loadSettings() {
         renderTiersTable();
     } catch (err) {
         console.error("[SETTINGS DIAG] Catch block: Failed to load gift tiers:", err);
-        body.innerHTML = `<tr><td colspan="5" style="color:red">Failed to load gift tiers: ${err.message}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="5" style="color:red">Failed to load gift tiers: ${escapeHTML(err.message)}</td></tr>`;
     }
 }
 
@@ -1771,15 +1919,15 @@ function renderTiersTable() {
 
         let detailsStr = '';
         if (tier.rewardType === 'coupon') {
-            detailsStr = `<strong>${tier.discountType === 'percentage' ? tier.discountValue + '%' : '₹' + tier.discountValue} Off</strong> Coupon (Pattern: <code>${tier.couponFormat}</code>, Expiry: ${tier.couponExpiryDays || 30} days)`;
+            detailsStr = `<strong>${escapeHTML(tier.discountType === 'percentage' ? tier.discountValue + '%' : '₹' + tier.discountValue)} Off</strong> Coupon (Pattern: <code>${escapeHTML(tier.couponFormat)}</code>, Expiry: ${escapeHTML(tier.couponExpiryDays || 30)} days)`;
         } else {
-            detailsStr = `Physical item: <strong>${tier.physicalName}</strong>`;
+            detailsStr = `Physical item: <strong>${escapeHTML(tier.physicalName)}</strong>`;
         }
 
         tr.innerHTML = `
-            <td data-label="Tier Name" style="font-weight: 500;">${tier.name}</td>
+            <td data-label="Tier Name" style="font-weight: 500;">${escapeHTML(tier.name)}</td>
             <td data-label="Min Spent">₹${parseFloat(tier.threshold).toLocaleString('en-IN')}</td>
-            <td data-label="Reward Type" style="text-transform: capitalize;">${tier.rewardType}</td>
+            <td data-label="Reward Type" style="text-transform: capitalize;">${escapeHTML(tier.rewardType)}</td>
             <td data-label="Reward Details">${detailsStr}</td>
             <td data-label="Actions" style="text-align: right; white-space: nowrap; width: 160px;">
                 <div style="display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.5rem;">
@@ -2056,12 +2204,12 @@ async function loadProfiles(reset = true) {
         profilesOffset = 0;
         hasMoreProfiles = true;
         allAdminProfiles = [];
-        body.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:1.8rem; color:#8C5835;"><span style="display:inline-block; width:16px; height:16px; border:2px solid #D4A373; border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:8px;"></span>Loading customer profiles...</td></tr>';
+        body.innerHTML = loadingRow(6, 'Loading customer profiles');
         if (loadMoreBtn) loadMoreBtn.style.display = 'none';
         if (endMsg) endMsg.style.display = 'none';
     }
 
-    if (spinner) spinner.style.display = 'inline-block';
+    if (spinner) spinner.style.display = reset ? 'none' : 'inline-block';
     if (loadMoreBtn) loadMoreBtn.style.display = 'none';
 
     try {
@@ -2171,7 +2319,7 @@ window.deleteProfile = deleteProfile;
 async function viewProfileDetails(userId) {
     const modal = document.getElementById('profileModal');
     const content = document.getElementById('profileModalContent');
-    content.innerHTML = '<p>Loading details...</p>';
+    content.innerHTML = loadingPlaceholder('Loading customer details');
     modal.style.display = 'flex';
 
     try {
@@ -2470,8 +2618,13 @@ function openOrderInScanner(orderId) {
     document.querySelector('nav li[data-tab="pickup-scanner"]').click();
     const input = document.getElementById('scannerOrderIdInput');
     input.value = orderId;
-    input.focus();
-    return searchPickupOrder(orderId);
+    return searchPickupOrder(orderId).then(() => {
+        const heading = document.getElementById('poCardOrderId');
+        if (input.value === orderId && heading.getClientRects().length) {
+            heading.tabIndex = -1;
+            heading.focus();
+        }
+    });
 }
 
 function triggerSearchPickupOrder() {
@@ -2555,7 +2708,8 @@ async function searchPickupOrder(orderId) {
     scannerOrderRequest = request;
     const cardEl = document.getElementById('pickupOrderCard');
     if (cardEl) cardEl.style.display = 'none';
-    showScannerMessage('Loading order details…', '#6b4c35', '#faf7f2');
+    showScannerMessage('', '#6b4c35', '#faf7f2');
+    document.getElementById('scannerMessage').innerHTML = loadingPlaceholder('Loading order details');
 
     try {
         const res = await fetch(`${API_BASE_URL}/api/admin/orders?orderId=${encodeURIComponent(orderId)}`, {
@@ -2600,20 +2754,9 @@ function displayPickupOrderDetails(order) {
     document.getElementById('poCardCustomer').innerText = order.customerEmail;
 
     const isHomeDelivery = isHomeDeliveryOrder(order);
-    let coTypeLabel = order.checkoutType;
-    if (order.fulfilmentType === 'PREORDER_STORE_PICKUP') {
-        coTypeLabel = '🏪 Preorder Store Pickup';
-    } else if (order.fulfilmentType === 'PREORDER_HOME_DELIVERY') {
-        coTypeLabel = '🚚 Preorder Home Delivery';
-    } else if (isHomeDelivery) {
-        coTypeLabel = '🚚 Home Delivery';
-    } else if (order.checkoutType === 'pickup') {
-        coTypeLabel = '🏪 Store Pickup';
-    } else if (order.checkoutType === 'hyderabad_instant') {
-        coTypeLabel = '⚡ Hyderabad Instant';
-    }
+    const coTypeLabel = orderFulfillmentLabel(order);
     document.getElementById('poCardCheckoutType').innerText = coTypeLabel;
-    document.getElementById('poCardPaymentMethod').innerText = order.paymentMethod === 'offline_qr' ? '💳 Offline UPI QR Pass' : '🌐 Paid Online (RazorPay)';
+    document.getElementById('poCardPaymentMethod').innerText = order.paymentMethod === 'offline_qr' ? 'Offline UPI QR Pass' : 'Paid Online (RazorPay)';
     document.getElementById('poCardDate').innerText = new Date(order.createdAt).toLocaleString();
     document.getElementById('poCardAmount').innerText = `₹${order.totalAmount.toLocaleString('en-IN')}`;
 
@@ -2625,7 +2768,10 @@ function displayPickupOrderDetails(order) {
     shippingContact.textContent = '';
     if (showShippingAddress) {
         const locality = [order.shippingCity, order.shippingState, order.shippingZipCode].filter(Boolean).join(', ');
-        shippingAddress.textContent = [order.shippingAddress, locality].filter(Boolean).join('\n') || 'Address unavailable';
+        const street = (order.shippingAddress || '').trim();
+        shippingAddress.textContent = street
+            ? [street, locality].filter(Boolean).join('\n')
+            : ['Address Pending — awaiting customer street address', locality].filter(Boolean).join('\n');
         shippingContact.textContent = [order.shippingName, order.shippingPhone].filter(Boolean).join(' · ');
     }
 
@@ -2679,7 +2825,7 @@ function displayPickupOrderDetails(order) {
     } else if (isHomeDelivery || (order.checkoutType !== 'pickup' && order.fulfilmentType !== 'PREORDER_STORE_PICKUP')) {
         const warnMsg = document.createElement('div');
         warnMsg.style.cssText = 'padding: 0.8rem; background: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 8px; font-size: 0.9rem; flex: 1;';
-        warnMsg.textContent = `⚠️ ${coTypeLabel} order. Verify dispatch details in Orders & Fulfillment.`;
+        warnMsg.textContent = `${coTypeLabel} order. Verify dispatch details in Orders & Fulfillment.`;
         actions.appendChild(warnMsg);
     } else {
         // Render verification details & Action button!
@@ -2737,6 +2883,11 @@ async function confirmStorePickup(orderId) {
 
             function handleUrlHashChange() {
                 const hash = window.location.hash || '';
+                if (hash.startsWith('#order=')) {
+                    const orderId = new URLSearchParams(hash.slice(1)).get('order');
+                    if (currentUserRole && orderId) openOrderInScanner(orderId);
+                    return;
+                }
                 if (hash === '#orders') {
                     if (currentUserRole) document.querySelector('nav li[data-tab="orders"]')?.click();
                     return;
@@ -2752,7 +2903,7 @@ async function confirmStorePickup(orderId) {
                     // Find matching li in navigation
                     const pickupTab = document.querySelector('nav li[data-tab="pickup-scanner"]');
                     if (pickupTab) {
-                        const tabs = document.querySelectorAll('nav li');
+                        const tabs = document.querySelectorAll('nav li[data-tab]');
                         const contents = document.querySelectorAll('.tab-content');
 
                         tabs.forEach(t => t.classList.remove('active'));
@@ -2869,7 +3020,7 @@ async function confirmStorePickup(orderId) {
             async function loadSupport() {
                 const tbody = document.querySelector('#supportTable tbody');
                 if (!tbody) return;
-                tbody.innerHTML = '<tr><td colspan="7">Loading...</td></tr>';
+                tbody.innerHTML = loadingRow(7, 'Loading support requests');
                 try {
                     const idToken = await auth.currentUser.getIdToken();
                     const res = await fetch(API_BASE_URL + '/api/admin/contact', {
@@ -3009,7 +3160,7 @@ async function confirmStorePickup(orderId) {
             async function loadInstagramReels() {
                 const container = document.getElementById('reelsCardsContainer');
                 if (container) {
-                    container.innerHTML = '<div style="grid-column: 1 / -1; text-align: center; padding: 3rem; color: #888;">Loading Instagram Reels & Store Catalog...</div>';
+                    container.innerHTML = loadingPlaceholder('Loading reels and catalog');
                 }
 
                 try {
@@ -3041,7 +3192,7 @@ async function confirmStorePickup(orderId) {
                 } catch (err) {
                     console.error("Failed to load Instagram reels:", err);
                     if (container) {
-                        container.innerHTML = `<div style="grid-column: 1 / -1; color: #e53e3e; padding: 2rem;">Error loading Instagram reels: ${err.message}</div>`;
+                        container.innerHTML = `<div style="grid-column: 1 / -1; color: #e53e3e; padding: 2rem;">Error loading Instagram reels: ${escapeHTML(err.message)}</div>`;
                     }
                 }
             }
@@ -3068,7 +3219,7 @@ async function confirmStorePickup(orderId) {
                     const prod = allStoreProducts.find(p => String(p.id) === String(reel.product_id || (reel.product ? reel.product.id : '')));
                     const cardThumb = reel.thumbnail || (prod ? prod.imageUrl : './images/kurthi_peach.png');
                     const isHit = reel.is_hit_reel || reel.isHitReel;
-                    const badgeLabel = isHit ? '⭐ Hit Reel' : (reel.views || 'Latest Drop');
+                    const badgeLabel = isHit ? 'Hit Reel' : (reel.views || 'Latest Drop');
 
                     const card = document.createElement('div');
                     card.style.cssText = `
@@ -3085,12 +3236,12 @@ async function confirmStorePickup(orderId) {
                     card.innerHTML = `
             <!-- Visual Reel Header & Thumbnail Preview -->
             <div style="position: relative; height: 260px; background: #2D2A26; overflow: hidden;">
-                <img src="${cardThumb}" alt="${reel.title || 'Reel'}" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.9;">
+                <img src="${safeMediaURL(cardThumb)}" alt="${escapeHTML(reel.title || 'Reel')}" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.9;">
                 
                 <!-- Badge Overlay -->
                 <div style="position: absolute; top: 12px; left: 12px; z-index: 2;">
                     <span style="display: inline-block; padding: 4px 10px; border-radius: 20px; font-size: 0.74rem; font-weight: 700; background: ${isHit ? 'linear-gradient(135deg, #D4A373 0%, #C49363 100%)' : 'rgba(0,0,0,0.6)'}; color: #FFF; backdrop-filter: blur(4px); box-shadow: 0 2px 6px rgba(0,0,0,0.2);">
-                        ${badgeLabel}
+                        ${escapeHTML(badgeLabel)}
                     </span>
                 </div>
 
@@ -3112,8 +3263,8 @@ async function confirmStorePickup(orderId) {
 
                 <!-- Bottom stats bar on thumbnail -->
                 <div style="position: absolute; bottom: 0; left: 0; right: 0; padding: 10px 12px; background: linear-gradient(transparent, rgba(0,0,0,0.8)); color: #FFF; font-size: 0.75rem; display: flex; justify-content: space-between; align-items: center;">
-                    <span>${reel.author || '@theethnictouch.co'}</span>
-                    <span>❤️ ${reel.likes || 'Trending'}</span>
+                    <span>${escapeHTML(reel.author || '@theethnictouch.co')}</span>
+                    <span>${escapeHTML(reel.likes || 'Trending')}</span>
                 </div>
             </div>
 
@@ -3121,23 +3272,23 @@ async function confirmStorePickup(orderId) {
             <div style="padding: 1.25rem; display: flex; flex-direction: column; flex: 1; justify-content: space-between;">
                 <div>
                     <h4 style="font-size: 1rem; font-weight: 600; color: #2D2A26; margin: 0 0 0.4rem; line-height: 1.3;">
-                        ${reel.title || 'Untitled Reel'}
+                        ${escapeHTML(reel.title || 'Untitled Reel')}
                     </h4>
                     <p style="font-size: 0.8rem; color: #6C6863; margin: 0 0 1rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">
-                        ${reel.caption || 'No caption entered.'}
+                        ${escapeHTML(reel.caption || 'No caption entered.')}
                     </p>
 
                     <!-- Linked Product Details Box -->
                     <div style="background: #FAF8F5; border: 1px solid #EAE3D9; border-radius: 8px; padding: 0.75rem; margin-bottom: 1.2rem; display: flex; align-items: center; gap: 10px;">
                         ${prod ? `
-                            <img src="${prod.imageUrl}" alt="${prod.name}" style="width: 44px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid #DDD;">
+                            <img src="${safeMediaURL(prod.imageUrl)}" alt="${escapeHTML(prod.name)}" style="width: 44px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid #DDD;">
                             <div style="flex: 1; min-width: 0;">
                                 <div style="font-size: 0.68rem; text-transform: uppercase; color: #5B8E7D; font-weight: 700; letter-spacing: 0.5px;">✓ Linked Product</div>
-                                <div style="font-size: 0.82rem; font-weight: 600; color: #2D2A26; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${prod.name}</div>
+                                <div style="font-size: 0.82rem; font-weight: 600; color: #2D2A26; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHTML(prod.name)}</div>
                                 <div style="font-size: 0.78rem; font-weight: 700; color: #A06C3E;">₹${Number(prod.price).toLocaleString('en-IN')}</div>
                             </div>
                         ` : `
-                            <div style="width: 44px; height: 56px; background: #EEE; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; color: #999;">⚠️</div>
+                            <div style="width: 44px; height: 56px; background: #EEE; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; color: #999;">—</div>
                             <div style="flex: 1;">
                                 <div style="font-size: 0.75rem; color: #e53e3e; font-weight: 600;">No Product Linked</div>
                                 <div style="font-size: 0.72rem; color: #888;">Select a product so users can shop this reel.</div>
@@ -3147,8 +3298,8 @@ async function confirmStorePickup(orderId) {
 
                     ${reel.instagram_url ? `
                         <div style="font-size: 0.75rem; margin-bottom: 1rem;">
-                            <a href="${reel.instagram_url}" target="_blank" rel="noopener noreferrer" style="color: #A06C3E; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; word-break: break-all;">
-                                <span>🔗 View Reel on Instagram</span> ↗
+                            <a href="${safeMediaURL(reel.instagram_url)}" target="_blank" rel="noopener noreferrer" style="color: #A06C3E; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; word-break: break-all;">
+                                <span>View Reel on Instagram</span> ↗
                             </a>
                         </div>
                     ` : ''}
@@ -3168,17 +3319,19 @@ async function confirmStorePickup(orderId) {
 
                     <!-- Edit and Delete Buttons -->
                     <div style="display: flex; gap: 6px;">
-                        <button type="button" class="btn-sm" onclick="openEditReelModal('${reel.id}')" style="background: #2D2A26; color: #FFF; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">
+                        <button type="button" class="btn-sm" data-action="openEditReelModal" style="background: #2D2A26; color: #FFF; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">
                             Edit Reel
                         </button>
-                        <button type="button" class="btn-sm" onclick="deleteReel('${reel.id}')" style="background: #FFF; color: #E53E3E; border: 1px solid #FEB2B2; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 0.78rem;" title="Delete Reel">
-                            🗑
+                        <button type="button" class="btn-sm" data-action="deleteReel" style="background: #FFF; color: #E53E3E; border: 1px solid #FEB2B2; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 0.78rem;" title="Delete Reel">
+                            Delete
                         </button>
                     </div>
                 </div>
             </div>
         `;
 
+                    card.querySelector('[data-action="openEditReelModal"]').addEventListener('click', () => openEditReelModal(reel.id));
+                    card.querySelector('[data-action="deleteReel"]').addEventListener('click', () => deleteReel(reel.id));
                     container.appendChild(card);
                 });
             }
@@ -3506,7 +3659,7 @@ async function confirmStorePickup(orderId) {
                 const originalText = btn ? btn.innerHTML : '';
                 if (btn) {
                     btn.disabled = true;
-                    btn.innerHTML = '⏳ Fetching...';
+                    btn.innerHTML = 'Fetching...';
                 }
 
                 try {
@@ -3551,7 +3704,7 @@ async function confirmStorePickup(orderId) {
                 const originalText = btn ? btn.innerHTML : '';
                 if (btn) {
                     btn.disabled = true;
-                    btn.innerHTML = '⏳ Syncing All Thumbnails...';
+                    btn.innerHTML = 'Syncing All Thumbnails...';
                 }
 
                 try {
@@ -3706,9 +3859,9 @@ async function confirmStorePickup(orderId) {
                         if (isManual) {
                             const prod = flashProductsList.find(p => String(p.id) === String(currentFlashConfig.product_id));
                             const name = prod ? prod.name : 'Selected Kurti';
-                            statusText.innerHTML = `🎯 <strong>Spotlight Active:</strong> ${name} (${h}h ${m}m ${s}s left before auto-revert)`;
+                            statusText.innerHTML = `<strong>Spotlight Active:</strong> ${escapeHTML(name)} (${h}h ${m}m ${s}s left before auto-revert)`;
                         } else {
-                            statusText.innerHTML = `🔀 <strong>Auto Rotation Active:</strong> Randomly rotating products from DB (${h}h ${m}m ${s}s left in cycle)`;
+                            statusText.innerHTML = `<strong>Auto Rotation Active:</strong> Randomly rotating products from DB (${h}h ${m}m ${s}s left in cycle)`;
                         }
                     }
 
@@ -3846,12 +3999,12 @@ async function confirmStorePickup(orderId) {
                     statusBadge.style.background = '#ECFDF5';
                     statusBadge.style.color = '#065F46';
                     statusBadge.style.borderColor = '#A7F3D0';
-                    statusText.innerHTML = `🎯 <strong>Spotlight Active:</strong> ${name} (${h}h ${m}m left before auto-revert)`;
+                    statusText.innerHTML = `<strong>Spotlight Active:</strong> ${escapeHTML(name)} (${h}h ${m}m left before auto-revert)`;
                 } else {
                     statusBadge.style.background = '#EFF6FF';
                     statusBadge.style.color = '#1E40AF';
                     statusBadge.style.borderColor = '#BFDBFE';
-                    statusText.innerHTML = `🔀 <strong>Auto Rotation Active:</strong> Randomly rotating products from DB (${h}h ${m}m left in cycle)`;
+                    statusText.innerHTML = `<strong>Auto Rotation Active:</strong> Randomly rotating products from DB (${h}h ${m}m left in cycle)`;
                 }
             }
 
@@ -4073,7 +4226,7 @@ async function confirmStorePickup(orderId) {
             async function saveFlashDropConfig() {
                 console.log("[FLASH DROP] saveFlashDropConfig clicked");
                 const saveBtn = document.getElementById('fdSaveBtn');
-                let originalText = saveBtn ? saveBtn.innerHTML : '<span>⚡ Save & Publish Flash Drop Settings</span>';
+                let originalText = saveBtn ? saveBtn.innerHTML : '<span>Save & Publish Flash Drop Settings</span>';
 
                 try {
                     const isManual = document.getElementById('fd_mode_manual')?.checked ?? false;
@@ -4355,12 +4508,11 @@ async function confirmStorePickup(orderId) {
                 document.querySelectorAll('.preorder-filter-btn').forEach(btn => {
                     const isActive = btn.getAttribute('data-filter') === filter;
                     btn.classList.toggle('active', isActive);
-                    btn.style.background = isActive ? '#1e293b' : 'white';
-                    btn.style.color = isActive ? 'white' : '#475569';
+                    btn.setAttribute('aria-pressed', String(isActive));
                 });
 
                 const tbody = document.getElementById('preorderOrdersTableBody');
-                if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #94a3b8; padding: 2rem;">Loading orders...</td></tr>';
+                if (tbody) tbody.innerHTML = loadingRow(7, 'Loading preorder orders');
 
                 try {
                     const res = await fetch(`${API_BASE_URL}/api/admin/preorder/orders?filter=${encodeURIComponent(filter)}`, {
@@ -4371,7 +4523,7 @@ async function confirmStorePickup(orderId) {
                     allPreorderOrders = data.orders || [];
                     renderPreorderOrdersTable(allPreorderOrders);
                 } catch (err) {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #ef4444; padding: 2rem;">Error: ${err.message}</td></tr>`;
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #ef4444; padding: 2rem;">Error: ${escapeHTML(err.message)}</td></tr>`;
                 }
             }
 
@@ -4485,7 +4637,7 @@ async function confirmStorePickup(orderId) {
                     tdActs.style.textAlign = 'right';
 
                     if (fType === 'PREORDER_STORE_PICKUP') {
-                        if (status !== 'READY_FOR_PICKUP' && status !== 'COLLECTED' && status !== 'cancelled' && status !== 'payment_failed') {
+                        if (['paid', 'AWAITING_PICKUP'].includes(status)) {
                             const btnReady = document.createElement('button');
                             btnReady.type = 'button';
                             btnReady.style.cssText = 'background: #10b981; border: none; color: white; padding: 4px 10px; border-radius: 4px; font-size: 0.78rem; font-weight: 600; cursor: pointer; margin-right: 4px;';
@@ -4548,7 +4700,7 @@ async function confirmStorePickup(orderId) {
                 const eligible = (allPreorderOrders || []).filter(o => {
                     const fType = o.fulfilmentType || o.FulfilmentType || '';
                     const status = o.status || o.Status || '';
-                    return fType === 'PREORDER_STORE_PICKUP' && status !== 'READY_FOR_PICKUP' && status !== 'COLLECTED' && status !== 'cancelled' && status !== 'payment_failed';
+                    return fType === 'PREORDER_STORE_PICKUP' && ['paid', 'AWAITING_PICKUP'].includes(status);
                 });
 
                 const count = eligible.length;
@@ -4700,3 +4852,110 @@ async function confirmStorePickup(orderId) {
                     showAdminAlert('Error updating product preorder status: ' + err.message, 'Update Error', 'error');
                 }
             }
+
+function readProductFit() {
+    const value = id => document.getElementById(id).value.trim();
+    const measurements = Object.create(null);
+    for (const line of value('p_measurements').split('\n').filter(line => line.trim())) {
+        const fields = line.split(',').map(field => field.trim());
+        const [size, bust, hip, length] = fields;
+        const numbers = [Number(bust), Number(hip), Number(length)];
+        if (fields.length !== 4 || !size || Object.hasOwn(measurements, size) ||
+            numbers.some(number => !Number.isFinite(number) || number < 0) || numbers.every(number => number === 0)) {
+            throw new Error('Enter a unique size and at least one positive measurement on each line.');
+        }
+        measurements[size] = { bustCm: numbers[0], hipCm: numbers[1], lengthCm: numbers[2] };
+    }
+    return {
+        measurements,
+        notes: value('p_fit_notes'),
+        opacity: value('p_opacity'),
+        modelHeightCm: Number(value('p_model_height')),
+        modelSize: value('p_model_size'),
+    };
+}
+
+document.getElementById('p_fit_preview_button').addEventListener('click', () => {
+    const preview = document.getElementById('p_fit_preview');
+    preview.hidden = false;
+    try {
+        const fit = readProductFit();
+        const model = [fit.modelHeightCm && fit.modelHeightCm + ' cm', fit.modelSize && 'wears ' + fit.modelSize].filter(Boolean).join(', ');
+        const rows = Object.entries(fit.measurements).map(([size, row]) =>
+            [size, row.bustCm || '—', row.hipCm || '—', row.lengthCm || '—'].join(' | '));
+        preview.textContent = [fit.notes, fit.opacity, model, rows.length && 'Size | Bust | Hip | Length (cm)', ...rows].filter(Boolean).join('\n') || 'No product-specific fit details entered.';
+    } catch (error) {
+        preview.textContent = error.message;
+    }
+});
+
+const shoppingAdmin = document.getElementById('shopping-growth');
+const shoppingDropForm = document.getElementById('shopping-drop-form');
+const shoppingDropList = document.getElementById('shopping-drop-list');
+const shoppingAdminStatus = document.getElementById('shopping-admin-status');
+let shoppingDrops = [];
+
+async function loadShoppingAdmin() {
+    const list = document.getElementById('shopping-alert-counts');
+    try {
+        const [drops, counts] = await Promise.all([
+            fetchJsonSafe('/api/admin/drops', { headers: getAuthHeader() }),
+            fetchJsonSafe('/api/admin/shopping-alerts', { headers: getAuthHeader() }),
+        ]);
+        shoppingDrops = drops;
+        shoppingDropList.replaceChildren(new Option('New drop', ''), ...drops.map(drop => new Option(drop.title, drop.slug)));
+        const items = counts.map(count => {
+            const item = document.createElement('li');
+            item.textContent = `${count.drop || count.productId + ' · ' + count.size}: ${count.waiting} waiting, ${count.failed} failed`;
+            return item;
+        });
+        if (!items.length) {
+            const empty = document.createElement('li');
+            empty.textContent = 'No pending or failed alert requests.';
+            items.push(empty);
+        }
+        list.replaceChildren(...items);
+    } catch {
+        list.replaceChildren();
+        shoppingAdminStatus.textContent = 'Could not load drops and alert counts.';
+    }
+}
+shoppingAdmin?.addEventListener('toggle', () => { if (shoppingAdmin.open) loadShoppingAdmin(); });
+shoppingDropList?.addEventListener('change', () => {
+    const drop = shoppingDrops.find(item => item.slug === shoppingDropList.value);
+    shoppingDropForm.reset();
+    if (!drop) return;
+    shoppingDropList.value = drop.slug;
+    const fields = shoppingDropForm.elements;
+    const istField = date => new Date(Date.parse(date) + 330 * 60000).toISOString().slice(0, 16);
+    fields.slug.value = drop.slug;
+    fields.title.value = drop.title;
+    fields.starts.value = istField(drop.startsAt);
+    fields.ends.value = istField(drop.endsAt);
+    fields.products.value = drop.productIds.join(', ');
+    fields.published.checked = drop.published;
+});
+shoppingDropForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const fields = shoppingDropForm.elements;
+    const button = shoppingDropForm.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+        await fetchJsonSafe('/api/admin/drops', {
+            method: 'PUT', headers: { ...getAuthHeader(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                slug: fields.slug.value.trim(), title: fields.title.value.trim(),
+                startsAt: new Date(fields.starts.value + ':00+05:30').toISOString(),
+                endsAt: new Date(fields.ends.value + ':00+05:30').toISOString(),
+                productIds: fields.products.value.split(',').map(id => id.trim()).filter(Boolean),
+                published: fields.published.checked,
+            }),
+        });
+        shoppingAdminStatus.textContent = fields.published.checked ? 'Drop saved. Storefront path /drop/' + fields.slug.value : 'Draft saved.';
+        await loadShoppingAdmin();
+    } catch (error) {
+        shoppingAdminStatus.textContent = error.message || 'Could not save the drop.';
+    } finally {
+        button.disabled = false;
+    }
+});

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"time"
 
 	"ethnictouch/internal/middleware"
 	"ethnictouch/internal/models"
@@ -23,9 +22,6 @@ func NewProfileHandler(svc service.ProfileService, configSvc service.ConfigServi
 
 func (h *ProfileHandler) HandleProfile(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.CustomerFromContext(r.Context()).UID
-	if userID == "" {
-		userID = r.URL.Query().Get("userId")
-	}
 
 	if userID == "" {
 		w.Header().Set("Content-Type", "application/json")
@@ -53,18 +49,7 @@ func (h *ProfileHandler) HandleProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		p.UserID = userID
 
-		isNewProfile := false
-		existingProfile, err := h.svc.GetProfile(userID)
-		if err != nil {
-			isNewProfile = true
-			p.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-			p.UpdatedAt = p.CreatedAt
-		} else {
-			p.CreatedAt = existingProfile.CreatedAt
-			p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-			p.SpinCount = existingProfile.SpinCount
-			p.AvailableSpins = existingProfile.AvailableSpins
-		}
+		p.CreatedAt = ""
 
 		if err := h.svc.UpsertProfile(&p); err != nil {
 			if err == models.ErrEmailAlreadyRegistered ||
@@ -77,10 +62,8 @@ func (h *ProfileHandler) HandleProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if isNewProfile {
-			h.svc.AddSpinTicket(userID, 1)
-			h.configSvc.IncrementNewUserKurthiCounter()
-			p.AvailableSpins = 1
+		if p.CreatedOnSave && h.configSvc != nil {
+			_ = h.configSvc.IncrementNewUserKurthiCounter()
 		}
 
 		w.Header().Set("Content-Type", "application/json")

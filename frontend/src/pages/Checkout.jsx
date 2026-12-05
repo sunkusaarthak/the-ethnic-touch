@@ -5,7 +5,7 @@ import { API_BASE_URL } from '../data/config';
 import ShippingTimeline from '../components/ShippingTimeline';
 import { fetchWithAuth } from '../utils/apiClient';
 import { cartSaleSavings, useSale } from '../context/SaleContext';
-import { Loader2 } from 'lucide-react';
+import { Loader2, ArrowLeft } from 'lucide-react';
 import { formatError } from '../utils/errors';
 
 const showAlert = (message, title = "Notice", type = "warning") => {
@@ -16,7 +16,30 @@ const showAlert = (message, title = "Notice", type = "warning") => {
     }
 };
 
+async function getCheckoutAttempt(userID, order, attempts) {
+    const payload = new TextEncoder().encode(JSON.stringify([userID, order]));
+    const digest = await crypto.subtle.digest('SHA-256', payload);
+    const key = 'tet_checkout_attempt_' + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+    const getOrCreate = () => {
+        let id;
+        try { id = localStorage.getItem(key); } catch { /* Storage may be blocked. */ }
+        id ||= attempts.get(key) || crypto.randomUUID();
+        attempts.set(key, id);
+        try { localStorage.setItem(key, id); } catch { /* Keep the attempt in memory. */ }
+        return { key, id };
+    };
+    return navigator.locks ? navigator.locks.request(key, getOrCreate) : getOrCreate();
+}
+
+function clearCheckoutAttempt({ key, id }, attempts) {
+    attempts.delete(key);
+    try {
+        if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+    } catch { /* Storage may be blocked. */ }
+}
+
 const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfileIncomplete, isPreorder: isPreorderProp = false }) => {
+    const checkoutAttempts = useRef(new Map());
     const isPreorder = isPreorderProp || (cart && cart.some(item => !!item.isPreorder)) || (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preorder') === 'true');
     const [email, setEmail] = useState('');
     const [addresses, setAddresses] = useState([]);
@@ -34,6 +57,14 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
         zipCode: ''
     });
     const [showNewAddressForm, setShowNewAddressForm] = useState(false);
+    const [expressMode, setExpressMode] = useState(false);
+    const [expressForm, setExpressForm] = useState({
+        fullName: '',
+        phone: '',
+        zipCode: '',
+        city: '',
+        state: ''
+    });
     const [addressMessage, setAddressMessage] = useState('');
     const [ordering, setOrdering] = useState(false);
     const [showLeaveModal, setShowLeaveModal] = useState(false);
@@ -131,13 +162,27 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     const couponAmount = discount?.amt || 0;
     const saleWins = saleAmount > 0 && saleAmount >= couponAmount;
     const netPaise = Math.round((subtotal - Math.max(saleAmount, couponAmount)) * 100);
-    const activeAddr = authUser && addresses.length > 0 ? addresses.find(a => a.id === selectedAddressID) : null;
     const deliveryType = isPreorder ? (preorderFulfilment === 'HOME_DELIVERY' ? 'delivery' : 'pickup') : checkoutType;
     const needsQuote = deliveryType !== 'pickup';
+    const usingExpress = needsQuote && (expressMode || addresses.length === 0);
+    const expressPin = (expressForm.zipCode || '').trim();
+    const expressCity = (expressForm.city || (deliveryType === 'hyderabad_instant' && /^500\d{3}$/.test(expressPin) ? 'Hyderabad' : '')).trim();
+    const expressState = (expressForm.state || (deliveryType === 'hyderabad_instant' && /^500\d{3}$/.test(expressPin) ? 'Telangana' : '')).trim();
+    const savedActiveAddr = !usingExpress && authUser && addresses.length > 0 ? addresses.find(a => a.id === selectedAddressID) : null;
+    const activeAddr = usingExpress
+        ? (/^\d{6}$/.test(expressPin) ? {
+            fullName: expressForm.fullName.trim(),
+            phone: expressForm.phone.trim(),
+            addressLine: '',
+            city: expressCity,
+            state: expressState,
+            zipCode: expressPin,
+        } : null)
+        : savedActiveAddr;
     const pin = (activeAddr?.zipCode || '').trim();
     const city = (activeAddr?.city || '').trim().toLowerCase();
     const isInstantDeliveryBlocked = deliveryType === 'hyderabad_instant' && activeAddr &&
-        (!(city === 'hyderabad' || city === 'secunderabad') || !/^500\d{3}$/.test(pin));
+        (!/^500\d{3}$/.test(pin) || (city !== '' && city !== 'hyderabad' && city !== 'secunderabad'));
     const cartSize = (cart || []).reduce((sum, item) => sum + (item.quantity || 1), 0);
     const quoteQuery = needsQuote && activeAddr && !isInstantDeliveryBlocked && cartSize > 0
         ? new URLSearchParams({ checkout_type: deliveryType, pincode: pin, city, cart_size: cartSize, net_paise: netPaise }).toString()
@@ -146,7 +191,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     const shippingLoading = Boolean(quoteQuery && !activeQuote);
     const applicableShipping = activeQuote?.status === 'ready' ? activeQuote.chargePaise / 100 : 0;
     const finalTotal = netPaise / 100 + applicableShipping;
-    const reviewKey = JSON.stringify([cart, discount?.code, selectedAddressID, deliveryType,
+    const reviewKey = JSON.stringify([cart, discount?.code, usingExpress ? `express:${expressPin}` : selectedAddressID, deliveryType,
         paymentMethod, preorderFulfilment, sale?.endsAt, quoteQuery, applicableShipping]);
     const [reviewedPrice, setReviewedPrice] = useState(null);
     const reviewedTotal = reviewedPrice?.key === reviewKey ? reviewedPrice.totalPaise / 100 : null;
@@ -172,7 +217,20 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 .then(data => {
                     if (controller.signal.aborted) return;
                     if (data.serviceable && (!Number.isSafeInteger(data.chargePaise) || data.chargePaise < 0)) throw new Error('Invalid delivery quote');
-                    setShippingQuote({ query: quoteQuery, status: data.serviceable ? 'ready' : 'unavailable', chargePaise: data.chargePaise });
+                    setShippingQuote({
+                        query: quoteQuery,
+                        status: data.serviceable ? 'ready' : 'unavailable',
+                        chargePaise: data.chargePaise,
+                        city: data.city || '',
+                        state: data.state || '',
+                    });
+                    if (data.serviceable && (data.city || data.state)) {
+                        setExpressForm(prev => ({
+                            ...prev,
+                            city: prev.city || data.city || '',
+                            state: prev.state || data.state || '',
+                        }));
+                    }
                 })
                 .catch(() => {
                     if (!controller.signal.aborted) setShippingQuote({ query: quoteQuery, status: 'error' });
@@ -184,6 +242,22 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     useEffect(() => {
         if (authUser) {
             setEmail(authUser.email || '');
+            setExpressForm(prev => ({
+                ...prev,
+                fullName: prev.fullName || authUser.displayName || '',
+            }));
+            fetchWithAuth('/api/profile/me')
+                .then(res => res.ok ? res.json() : null)
+                .then(profileData => {
+                    if (profileData) {
+                        setExpressForm(prev => ({
+                            ...prev,
+                            fullName: prev.fullName || profileData.fullName || '',
+                            phone: prev.phone || profileData.phone || '',
+                        }));
+                    }
+                })
+                .catch(() => {});
 
             loadAddresses();
         }
@@ -204,10 +278,12 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 const def = data.find(a => a.isDefault);
                 if (def) {
                     setSelectedAddressID(def.id);
+                    setExpressMode(false);
                 } else if (data.length > 0) {
                     setSelectedAddressID(data[0].id);
+                    setExpressMode(false);
                 } else {
-                    setShowNewAddressForm(true);
+                    setExpressMode(true);
                 }
             }
         } catch (err) {
@@ -273,9 +349,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                     shippingZipCode: preorderPickupConfig?.zipCode || "500075"
                 };
             } else {
-                if (!activeAddr) {
-                    setShowNewAddressForm(true);
-                    return showAlert('Please enter your delivery address below to proceed with your preorder.', 'Address Required', 'warning');
+                if (!activeAddr || !activeAddr.fullName || !activeAddr.phone || activeAddr.phone.replace(/\D/g, '').length < 8) {
+                    return showAlert('Please enter your name, valid phone number, and 6-digit pincode to continue.', 'Delivery Details Required', 'warning');
                 }
                 order = {
                     customerEmail: email,
@@ -291,9 +366,9 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                     fulfilmentType: 'PREORDER_HOME_DELIVERY',
                     shippingName: activeAddr.fullName,
                     shippingPhone: activeAddr.phone,
-                    shippingAddress: activeAddr.addressLine,
-                    shippingCity: activeAddr.city,
-                    shippingState: activeAddr.state,
+                    shippingAddress: activeAddr.addressLine || '',
+                    shippingCity: activeAddr.city || '',
+                    shippingState: activeAddr.state || '',
                     shippingZipCode: activeAddr.zipCode
                 };
             }
@@ -316,13 +391,12 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 shippingZipCode: "500075"
             };
         } else {
-            if (!activeAddr) {
-                setShowNewAddressForm(true);
-                return showAlert('Please enter your delivery address below to proceed with your order.', 'Address Required', 'warning');
+            if (!activeAddr || !activeAddr.fullName || !activeAddr.phone || activeAddr.phone.replace(/\D/g, '').length < 8) {
+                return showAlert('Please enter your name, valid phone number, and 6-digit pincode to proceed.', 'Delivery Details Required', 'warning');
             }
             if (checkoutType === 'hyderabad_instant') {
-                const city = (activeAddr.city || '').trim().toLowerCase();
-                if (city !== 'hyderabad' && city !== 'secunderabad') {
+                const cityCheck = (activeAddr.city || '').trim().toLowerCase();
+                if (cityCheck && cityCheck !== 'hyderabad' && cityCheck !== 'secunderabad') {
                     return showAlert('Instant delivery is only available inside Hyderabad/Secunderabad.', 'Location Restriction', 'warning');
                 }
                 const zip = (activeAddr.zipCode || '').trim();
@@ -342,9 +416,9 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 paymentMethod: 'online',
                 shippingName: activeAddr.fullName,
                 shippingPhone: activeAddr.phone,
-                shippingAddress: activeAddr.addressLine,
-                shippingCity: activeAddr.city,
-                shippingState: activeAddr.state,
+                shippingAddress: activeAddr.addressLine || '',
+                shippingCity: activeAddr.city || '',
+                shippingState: activeAddr.state || '',
                 shippingZipCode: activeAddr.zipCode
             };
         }
@@ -353,9 +427,10 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
 
         try {
             order.expectedTotalPaise = Math.round((reviewedTotal ?? finalTotal) * 100);
+            const attempt = await getCheckoutAttempt(authUser.uid, order, checkoutAttempts.current);
             const res = await fetchWithAuth('/api/orders', {
                 method: 'POST',
-                body: JSON.stringify(order)
+                body: JSON.stringify({ ...order, attemptId: attempt.id })
             });
 
             if (!res.ok) {
@@ -366,9 +441,24 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
             }
 
             const data = await res.json();
+            const orderStatusUrl = '/checkout-success?orderId=' + encodeURIComponent(data.orderId);
+            if (['cancelled', 'payment_failed'].includes(data.status)) {
+                clearCheckoutAttempt(attempt, checkoutAttempts.current);
+                setOrdering(false);
+                showAlert('Your previous checkout is closed. Select checkout again to start a new attempt.', 'Checkout closed', 'notice');
+                return;
+            }
+            if (data.status && !['pending', 'pending_payment'].includes(data.status)) {
+                paymentCompleteRef.current = true;
+                clearCheckoutAttempt(attempt, checkoutAttempts.current);
+                if (!['payment_review', 'refunded'].includes(data.status)) clearCart();
+                navigate(orderStatusUrl);
+                return;
+            }
 
             // Handle Offline Store Pickup QR Code
             if (data.paymentMethod === 'offline_qr') {
+                clearCheckoutAttempt(attempt, checkoutAttempts.current);
                 paymentCompleteRef.current = true;
                 clearCart();
                 const effectiveCheckoutType = isPreorder ? (preorderFulfilment === 'STORE_PICKUP' ? 'pickup' : 'delivery') : 'pickup';
@@ -388,7 +478,6 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
             }
 
             // Handle Razorpay Gateway Modal
-            const orderStatusUrl = '/checkout-success?orderId=' + encodeURIComponent(data.orderId);
             const isRazorpay = data.checkoutUrl === "razorpay" && Boolean(data.razorpayKey) && Boolean(data.razorpayOrderId) && !data.razorpayOrderId.startsWith("MOCK_");
 
             if (isRazorpay) {
@@ -419,7 +508,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
 
                                 if (verifyRes.ok) {
                                     const verifyData = await verifyRes.json();
-                                    if (verifyData.status !== 'payment_review') clearCart();
+                                    clearCheckoutAttempt(attempt, checkoutAttempts.current);
+                                    if (!['payment_review', 'refunded'].includes(verifyData.status)) clearCart();
                                     const effectiveCheckoutType = isPreorder
                                         ? (preorderFulfilment === 'STORE_PICKUP' ? 'pickup' : 'delivery')
                                         : (verifyData.checkoutType || checkoutType);
@@ -477,9 +567,6 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 }
             } else {
                 showAlert("Payment gateway is temporarily unavailable. Please try again later.", "Order Error", "error");
-                if (data && data.orderId) {
-                    fetchWithAuth(`/api/orders/${data.orderId}/cancel`, { method: 'POST' }).catch(() => { });
-                }
                 setOrdering(false);
             }
         } catch (err) {
@@ -511,10 +598,9 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
             <a
                 href="#"
                 onClick={handleBackClick}
-                className="checkout-back-link"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '1rem', color: 'var(--color-text-light)', textDecoration: 'none', fontSize: 'var(--font-size-sm)', fontWeight: '500' }}
+                className="site-back-link checkout-back-link"
             >
-                &larr; Back
+                <ArrowLeft size={16} aria-hidden="true" /> Back
             </a>
             <h1 className="page-title">Checkout</h1>
 
@@ -903,65 +989,118 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                         </div>
                     )}
 
-                    {/* Address Selector list (Hidden for Store Pickup) */}
+                    {/* Address Selector / Express Pincode-First Checkout (Hidden for Store Pickup) */}
                     {((!isPreorder && checkoutType !== 'pickup') || (isPreorder && preorderFulfilment === 'HOME_DELIVERY')) && (
                         <div style={{ marginBottom: '2rem' }}>
-                            <div style={{ display: 'flex', justifycontent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-                                <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#333' }}>Select Shipping Address *</h3>
-                                {authUser && (
-                                    <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => {
-                                        setShippingForm({ fullName: '', phone: '', addressLine: '', city: '', state: '', zipCode: '' });
-                                        setShowNewAddressForm(prev => !prev);
-                                        setAddressMessage('');
-                                    }}>
-                                        {showNewAddressForm ? 'Cancel' : '+ Add New Address'}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem', marginBottom: '1.15rem' }}>
+                                <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#2D2A26', margin: 0 }}>
+                                    {usingExpress ? 'Express Delivery Details *' : 'Select Shipping Address *'}
+                                </h3>
+                                {authUser && addresses.length > 0 && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary"
+                                        style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem', minHeight: '36px' }}
+                                        onClick={() => {
+                                            setExpressMode(prev => !prev);
+                                            setShowNewAddressForm(false);
+                                            setAddressMessage('');
+                                        }}
+                                    >
+                                        {expressMode ? 'Use Saved Address' : 'Deliver to a new pincode (quick checkout)'}
                                     </button>
                                 )}
                             </div>
 
                             {addressMessage && <div className="profile-message error" style={{ marginBottom: '1rem' }}>{addressMessage}</div>}
 
-                            {showNewAddressForm && (
-                                <form onSubmit={handleAddAddress} style={{ background: '#FAF9F6', border: '1.5px solid #E6E4E0', padding: '1.8rem', borderRadius: '12px', marginBottom: '2rem' }}>
-                                    <h4 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1.2rem', color: '#2D2A26' }}>New Shipping Address</h4>
+                            {usingExpress ? (
+                                <div style={{ background: '#FAF8F5', border: '1.5px solid #E5D7C8', padding: '1.35rem', borderRadius: '14px' }}>
+                                    <p style={{ margin: '0 0 1rem', fontSize: '0.84rem', color: '#5C5854', lineHeight: 1.5 }}>
+                                        Enter your name, phone, and 6-digit pincode to calculate delivery. You&apos;ll add your flat/house &amp; street address right after payment.
+                                    </p>
                                     <div className="profile-grid">
                                         <label className="profile-field">
-                                            <span>Contact Name *</span>
-                                            <input className="profile-input" value={shippingForm.fullName} onChange={e => setShippingForm({ ...shippingForm, fullName: e.target.value })} required />
+                                            <span>Full Name *</span>
+                                            <input
+                                                className="profile-input"
+                                                value={expressForm.fullName}
+                                                onChange={e => setExpressForm(prev => ({ ...prev, fullName: e.target.value }))}
+                                                placeholder="Recipient full name"
+                                                required
+                                            />
                                         </label>
                                         <label className="profile-field">
                                             <span>Phone Number *</span>
-                                            <input className="profile-input" value={shippingForm.phone} onChange={e => setShippingForm({ ...shippingForm, phone: e.target.value })} required />
+                                            <input
+                                                className="profile-input"
+                                                type="tel"
+                                                value={expressForm.phone}
+                                                onChange={e => setExpressForm(prev => ({ ...prev, phone: e.target.value }))}
+                                                placeholder="10-digit mobile number"
+                                                required
+                                            />
                                         </label>
                                         <label className="profile-field profile-span-2">
-                                            <span>Address Line *</span>
-                                            <input className="profile-input" value={shippingForm.addressLine} onChange={e => setShippingForm({ ...shippingForm, addressLine: e.target.value })} required />
-                                        </label>
-                                        <label className="profile-field">
-                                            <span>City *</span>
-                                            <input className="profile-input" value={shippingForm.city} onChange={e => setShippingForm({ ...shippingForm, city: e.target.value })} required />
-                                        </label>
-                                        <label className="profile-field">
-                                            <span>State *</span>
-                                            <input className="profile-input" value={shippingForm.state} onChange={e => setShippingForm({ ...shippingForm, state: e.target.value })} required />
-                                        </label>
-                                        <label className="profile-field">
-                                            <span>ZIP / Postal Code *</span>
-                                            <input className="profile-input" value={shippingForm.zipCode} onChange={e => setShippingForm({ ...shippingForm, zipCode: e.target.value })} required style={{ letterSpacing: '0.1em' }} placeholder="6 digits" />
+                                            <span>6-Digit Delivery Pincode *</span>
+                                            <input
+                                                className="profile-input"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                value={expressForm.zipCode}
+                                                onChange={e => {
+                                                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                                                    setExpressForm(prev => ({ ...prev, zipCode: digits, city: '', state: '' }));
+                                                }}
+                                                placeholder="e.g., 500032"
+                                                style={{ letterSpacing: '0.12em', fontWeight: 600 }}
+                                                required
+                                            />
                                         </label>
                                     </div>
-                                    <button className="btn btn-primary" type="submit" style={{ marginTop: '1.2rem', padding: '0.75rem 1.8rem', borderRadius: '50px' }}>Save and Use Address</button>
-                                </form>
-                            )}
 
-                            {addresses.length === 0 ? (
-                                <div style={{ background: '#fafafa', border: '1px dashed #ccc', padding: '2.5rem 1.5rem', borderRadius: '12px', textAlign: 'center' }}>
-                                    <p style={{ fontSize: '0.92rem', color: '#6C6863', marginBottom: '1.2rem' }}>You don't have any saved shipping addresses.</p>
-                                    {!showNewAddressForm && authUser && (
-                                        <button className="btn btn-primary" onClick={() => setShowNewAddressForm(true)}>+ Add Shipping Address</button>
-                                    )}
-                                    {!authUser && (
-                                        <p style={{ fontSize: '0.85rem', color: '#999' }}>Please sign in to save and manage shipping addresses.</p>
+                                    {/^\d{6}$/.test(expressPin) && !isInstantDeliveryBlocked && (
+                                        <div style={{ marginTop: '0.9rem' }}>
+                                            {shippingLoading && (
+                                                <div style={{ fontSize: '0.84rem', color: '#5C5854' }}>Checking delivery serviceability for {expressPin}…</div>
+                                            )}
+                                            {activeQuote?.status === 'ready' && (
+                                                <div style={{
+                                                    padding: '0.7rem 0.9rem',
+                                                    borderRadius: '10px',
+                                                    background: '#EAF7EE',
+                                                    border: '1px solid #B8DFC5',
+                                                    color: '#165B31',
+                                                    fontSize: '0.84rem',
+                                                    fontWeight: 600,
+                                                }}>
+                                                    Delivers to {[expressCity, expressState].filter(Boolean).join(', ') || `pincode ${expressPin}`} &middot;{' '}
+                                                    {activeQuote.chargePaise === 0 ? 'FREE Shipping' : `Shipping ₹${(activeQuote.chargePaise / 100).toLocaleString('en-IN')}`}
+                                                </div>
+                                            )}
+                                            {activeQuote?.status === 'ready' && !activeQuote.city && !activeQuote.state && !expressCity && (
+                                                <div className="profile-grid" style={{ marginTop: '0.85rem' }}>
+                                                    <label className="profile-field">
+                                                        <span>City *</span>
+                                                        <input
+                                                            className="profile-input"
+                                                            value={expressForm.city}
+                                                            onChange={e => setExpressForm(prev => ({ ...prev, city: e.target.value }))}
+                                                            placeholder="Enter your city"
+                                                        />
+                                                    </label>
+                                                    <label className="profile-field">
+                                                        <span>State *</span>
+                                                        <input
+                                                            className="profile-input"
+                                                            value={expressForm.state}
+                                                            onChange={e => setExpressForm(prev => ({ ...prev, state: e.target.value }))}
+                                                            placeholder="Enter your state"
+                                                        />
+                                                    </label>
+                                                </div>
+                                            )}
+                                        </div>
                                     )}
                                 </div>
                             ) : (
@@ -1131,25 +1270,24 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                         </div>
                     </div>
 
-                    {needsQuote && addresses.length === 0 && (
+                    {needsQuote && !activeAddr && (
                         <div style={{
                             marginTop: '1rem',
                             padding: '0.65rem 0.85rem',
-                            background: '#FDF2F2',
-                            border: '1px solid #F8D7DA',
+                            background: '#FAF3ED',
+                            border: '1px solid #E5D4C3',
                             borderRadius: '8px',
-                            color: '#721C24',
+                            color: '#6E4221',
                             fontSize: '0.8rem',
                             display: 'flex',
                             alignItems: 'flex-start',
                             gap: '8px'
                         }}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '2px' }}>
-                                <circle cx="12" cy="12" r="10" />
-                                <line x1="12" y1="8" x2="12" y2="12" />
-                                <line x1="12" y1="16" x2="12.01" y2="16" />
-                            </svg>
-                            <span>Please add a delivery address to proceed to payment.</span>
+                            <span>
+                                {usingExpress
+                                    ? 'Enter your name, phone, and 6-digit pincode to calculate delivery and pay.'
+                                    : 'Please select a delivery address to proceed to payment.'}
+                            </span>
                         </div>
                     )}
 
@@ -1166,7 +1304,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                             alignItems: 'flex-start',
                             gap: '8px'
                         }}>
-                            <span>Delivery is not serviceable at this pincode ({activeAddr.zipCode}).</span>
+                            <span>Delivery is not serviceable at this pincode ({activeAddr?.zipCode}).</span>
                         </div>
                     )}
                     {activeQuote?.status === 'error' && (
@@ -1180,16 +1318,10 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                         @keyframes spin-checkout { 100% { transform: rotate(360deg); } }
                     `}</style>
                     <button
-                        onClick={() => {
-                            if (needsQuote && addresses.length === 0) {
-                                navigate('/profile?action=add_address&redirect=/checkout');
-                                return;
-                            }
-                            placeOrder();
-                        }}
+                        onClick={placeOrder}
                         disabled={
                             ordering || verifyingPayment ||
-                            (needsQuote && addresses.length > 0 && activeQuote?.status !== 'ready')
+                            (needsQuote && (!activeAddr || activeQuote?.status !== 'ready'))
                         }
                         style={{
                             marginTop: '0.9rem',
@@ -1207,7 +1339,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                             background: 'linear-gradient(135deg, #D4A373 0%, #C49363 100%)',
                             color: '#FFF',
                             border: 'none',
-                            cursor: (ordering || verifyingPayment) ? 'not-allowed' : 'pointer',
+                            cursor: (ordering || verifyingPayment || (needsQuote && (!activeAddr || activeQuote?.status !== 'ready'))) ? 'not-allowed' : 'pointer',
+                            opacity: (needsQuote && (!activeAddr || activeQuote?.status !== 'ready')) ? 0.65 : 1,
                             boxShadow: '0 4px 15px rgba(212, 163, 115, 0.25)',
                             transition: 'all 0.3s ease'
                         }}
@@ -1215,9 +1348,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                         {(ordering || verifyingPayment) && <Loader2 size={16} color="#FFF" style={{ animation: 'spin-checkout 1s linear infinite' }} />}
                         {verifyingPayment ? "Processing Payment..." :
                             ordering ? "Verifying Stock..." :
-                                (needsQuote && addresses.length === 0) ? "Add Delivery Address" :
-                                    checkoutType === 'pickup' && paymentMethod === 'offline_qr' ? "Book Store Pickup Pass" :
-                                        "Secure Checkout & Prepay"}
+                                checkoutType === 'pickup' && paymentMethod === 'offline_qr' ? "Book Store Pickup Pass" :
+                                    "Secure Checkout & Prepay"}
                     </button>
                 </div>
             </div>

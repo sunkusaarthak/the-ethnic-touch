@@ -12,6 +12,7 @@ type ConfigRepository interface {
 	UpdateSpinWheelConfig(config *models.SpinWheelConfig) error
 	GetSpinWheelStats() (*models.SpinWheelStats, error)
 	UpdateSpinWheelStats(stats *models.SpinWheelStats) error
+	IncrementSpinWheelCounter(counter string) error
 	GetAuthConfig() (*models.AuthConfig, error)
 	UpdateAuthConfig(config *models.AuthConfig) error
 	GetCheckoutConfig() (*models.CheckoutConfig, error)
@@ -449,4 +450,10 @@ func getDefaultHomepageConfig() *models.HomepageConfig {
 			Desc:            "Use code WELCOME10 at checkout to get an extra 10% off on your first kurti order today!",
 		},
 	}
+}
+
+func (r *configRepository) IncrementSpinWheelCounter(counter string) error {
+	_, err := r.db.Exec(`UPDATE system_config SET value = jsonb_set(value::jsonb, ARRAY[$1::text],
+  to_jsonb(COALESCE((value::jsonb ->> $1)::integer, 0) + 1))::text WHERE key = 'spin_wheel_stats'`, counter)
+	return err
 }

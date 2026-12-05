@@ -10,6 +10,7 @@ import './Home.css';
 import AnnouncementTicker from '../components/home/AnnouncementTicker';
 import CategoryStories from '../components/home/CategoryStories';
 import HeroSlider from '../components/home/HeroSlider';
+import OccasionEdits from '../components/home/OccasionEdits';
 import CuratedShowcase from '../components/home/CuratedShowcase';
 import FlashLoomDrop from '../components/home/FlashLoomDrop';
 import ShopTheLook from '../components/home/ShopTheLook';
@@ -105,6 +106,8 @@ const Home = ({ productsGlobal, wishlist, toggleWishlist, addToCart }) => {
                 featuredProduct={flashFeaturedProduct}
                 onExpire={handleFlashExpire}
             />
+
+            <OccasionEdits products={productsGlobal} showDrop={!sale} />
 
             {/* 6. "Shop The Look" - Interactive Editorial Hotspots (Data from Backend) */}
             <ShopTheLook 

@@ -1,0 +1,146 @@
+.spin-page {
+    min-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 1.25rem 5% 3rem;
+}
+
+.spin-wheel-frame {
+    position: relative;
+    width: min(100%, 22rem);
+    aspect-ratio: 1;
+    margin: 0 auto;
+    container-type: inline-size;
+}
+
+.spin-wheel-label {
+    display: block;
+    transition: transform 4s cubic-bezier(0.17, 0.67, 0.12, 0.99);
+}
+
+.spin-rewards {
+    width: min(100%, 32rem);
+    margin-top: 2rem;
+    padding: clamp(1rem, 4vw, 1.5rem);
+    background: #fff;
+    border: 1px solid #eadccd;
+    border-radius: 1rem;
+}
+
+.spin-rewards h2,
+.spin-result h2 {
+    font-family: var(--font-heading);
+    color: var(--color-text);
+}
+
+.spin-rewards p,
+.spin-result p {
+    margin: 0.5rem 0 0;
+    color: var(--color-text-light);
+}
+
+.spin-rewards ul {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0;
+    margin: 1rem 0 0;
+    list-style: none;
+}
+
+.spin-result {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: min(calc(100% - 2rem), 30rem);
+    max-height: calc(100dvh - 2rem);
+    padding: clamp(1.25rem, 6vw, 2.5rem);
+    overflow: auto;
+    border: 1px solid #eadccd;
+    border-radius: 1.25rem;
+    background: #fff;
+    text-align: center;
+    box-shadow: 0 20px 55px #30231d33;
+}
+
+.spin-result::backdrop {
+    background: #30231d80;
+    backdrop-filter: blur(3px);
+}
+
+.spin-result-close {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--color-text-light);
+    cursor: pointer;
+}
+
+.spin-result-icon {
+    display: grid;
+    place-items: center;
+    width: 3.75rem;
+    height: 3.75rem;
+    margin: 0 auto 1rem;
+    border-radius: 50%;
+    background: #faedcd;
+    color: #81552f;
+}
+
+.spin-result h2 {
+    margin: 0;
+    font-size: clamp(1.5rem, 5vw, 2rem);
+}
+
+.spin-reward-code {
+    display: grid;
+    justify-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+    padding: 0.75rem;
+    border: 1px dashed #d4a373;
+    border-radius: 0.75rem;
+    background: #faf6ef;
+    text-align: center;
+}
+
+.spin-result .spin-reward-code {
+    margin-top: 1rem;
+}
+
+.spin-reward-code code {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--color-text);
+    user-select: all;
+}
+
+.spin-reward-code .copy-btn-component,
+.spin-result-cta {
+    min-height: 44px;
+}
+
+.spin-result-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1.25rem;
+    padding: 0.6rem 1.5rem;
+    border: 0;
+    border-radius: 0.65rem;
+    background: #302822;
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}

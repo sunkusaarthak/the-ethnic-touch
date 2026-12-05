@@ -1,20 +1,28 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	_ "golang.org/x/image/webp"
 	"image"
-	_ "image/jpeg"
+	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"ethnictouch/internal/service"
 
 	"github.com/fogleman/gg"
-	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/draw"
-	"golang.org/x/image/font/gofont/gobold"
 )
 
 type OgHandler struct {
@@ -41,93 +49,134 @@ func (h *OgHandler) HandleOgImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Load original product image (Support both external URLs and local files)
-	var img image.Image
-	var imgErr error
-	
-	if strings.HasPrefix(product.ImageURL, "http://") || strings.HasPrefix(product.ImageURL, "https://") {
-		resp, err := http.Get(product.ImageURL)
-		if err == nil {
-			defer resp.Body.Close()
-			img, _, imgErr = image.Decode(resp.Body)
-		} else {
-			imgErr = err
-		}
-	} else {
-		imagePath := filepath.Join("frontend", "public", product.ImageURL)
-		img, imgErr = gg.LoadImage(imagePath)
-	}
-
-	if imgErr != nil || img == nil {
-		img, err = gg.LoadImage(filepath.Join("frontend", "public", "images", "kurthi_peach.png"))
+	img, err := loadProductImage(r.Context(), strings.TrimPrefix(product.ImageURL, "./"))
+	if err != nil {
+		img, err = gg.LoadImage(filepath.Join("frontend", "public", "favicon-512x512.png"))
 		if err != nil {
-			http.Error(w, "Could not load fallback image", http.StatusInternalServerError)
+			http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 			return
 		}
 	}
 
-	// 2. Set up the Canvas with a Polaroid-style banner at the bottom
-	wImg := img.Bounds().Dx()
-	hImg := img.Bounds().Dy()
-	
-	// Banner height relative to image width (e.g. 20% of width)
-	bannerH := int(float64(wImg) * 0.20)
-	
-	dc := gg.NewContext(wImg, hImg + bannerH)
-	
-	// Fill entirely with premium soft cream background to match website
-	dc.SetHexColor("#faf7f2")
-	dc.Clear()
-	
-	// 3. Draw the full product image at the top
-	dc.DrawImage(img, 0, 0)
+	const width, height = 1200, 630
+	const padX, padY = 48, 26
 
-	// Add a thin gold separator line between image and banner
-	dc.SetHexColor("#9c6c40")
-	dc.DrawLine(0, float64(hImg), float64(wImg), float64(hImg))
-	dc.SetLineWidth(3)
-	dc.Stroke()
+	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(canvas, canvas.Bounds(), image.White, image.Point{}, draw.Src)
 
-	// 4. Draw logo in the banner (Left aligned)
-	padding := int(float64(wImg) * 0.04)
-	logoPath := filepath.Join("frontend", "public", "navbar-logo.png")
-	logoImg, err := gg.LoadImage(logoPath)
-	
-	textStartX := float64(padding)
-	
-	if err == nil {
-		// Logo takes up 60% of banner height
-		logoScale := float64(bannerH) * 0.6 / float64(logoImg.Bounds().Dy())
-		newLW := int(float64(logoImg.Bounds().Dx()) * logoScale)
-		newLH := int(float64(logoImg.Bounds().Dy()) * logoScale)
-		
-		scaledLogo := image.NewRGBA(image.Rect(0, 0, newLW, newLH))
-		draw.ApproxBiLinear.Scale(scaledLogo, scaledLogo.Bounds(), logoImg, logoImg.Bounds(), draw.Over, nil)
-		
-		logoY := hImg + (bannerH - newLH)/2
-		dc.DrawImage(scaledLogo, padding, logoY)
-		
-		textStartX = float64(padding + newLW + padding)
-	}
+	bounds := img.Bounds()
+	availW := float64(width - padX*2)
+	availH := float64(height - padY*2)
+	scale := min(availW/float64(bounds.Dx()), availH/float64(bounds.Dy()))
+	wImg, hImg := max(1, int(float64(bounds.Dx())*scale)), max(1, int(float64(bounds.Dy())*scale))
+	x := (width - wImg) / 2
+	y := padY + (int(availH)-hImg)/2
+	draw.ApproxBiLinear.Scale(canvas, image.Rect(x, y, x+wImg, y+hImg), img, bounds, draw.Over, nil)
 
-	// 5. Draw Product Name in the banner
-	boldFont, err := truetype.Parse(gobold.TTF)
-	if err == nil {
-		nameSize := float64(wImg) * 0.05
-		nameFace := truetype.NewFace(boldFont, &truetype.Options{Size: nameSize})
-		dc.SetFontFace(nameFace)
-		dc.SetHexColor("#2c2c2c")
-		
-		name := "The Ethnic Touch"
-		
-		// Draw name perfectly centered vertically in the banner
-		// Since DrawString uses the baseline, adding 0.55 of bannerH visually centers it
-		nameY := float64(hImg) + float64(bannerH)*0.55
-		dc.DrawString(name, textStartX, nameY)
-	}
-
-	// 6. Serve the image
+	// Serve the preview JPEG
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	jpeg.Encode(w, dc.Image(), &jpeg.Options{Quality: 95})
+	w.Header().Set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+	jpeg.Encode(w, canvas, &jpeg.Options{Quality: 95})
+}
+
+func validProductImageSize(cfg image.Config) bool {
+	const maxPixels = 12_000_000
+	return cfg.Width > 0 && cfg.Width <= 4096 && cfg.Height > 0 && cfg.Height <= 8192 && cfg.Width <= maxPixels/cfg.Height
+}
+
+var productImageClient = &http.Client{
+	Timeout:       8 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Transport: &http.Transport{
+		DialContext:     dialPublicProductImage,
+		IdleConnTimeout: 30 * time.Second,
+		MaxIdleConns:    16,
+	},
+}
+
+func dialPublicProductImage(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	carrierNAT := netip.MustParsePrefix("100.64.0.0/10")
+	for _, ip := range addresses {
+		ip = ip.Unmap()
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || carrierNAT.Contains(ip) {
+			continue
+		}
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+	}
+	return nil, errors.New("could not connect to a public product image address")
+}
+
+func loadProductImage(ctx context.Context, source string) (image.Image, error) {
+	const maxBytes = 10 << 20
+	u, err := url.Parse(source)
+	if err != nil {
+		return nil, err
+	}
+	var reader io.ReadCloser
+	if !u.IsAbs() && u.Host == "" {
+		name, ok := strings.CutPrefix(strings.TrimPrefix(u.Path, "/"), "images/")
+		if !ok || !validLocalImagePath(name) {
+			return nil, errors.New("invalid product image path")
+		}
+		root, err := os.OpenRoot(filepath.Join("frontend", "public", "images"))
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		reader, err = root.Open(filepath.FromSlash(name))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		configured, _ := url.Parse(os.Getenv("CF_R2_PUBLIC_URL"))
+		host := strings.ToLower(u.Host)
+		approved := host == "pub-b60b66ffc0d446b288328de25bf9a315.r2.dev" || host == "res.cloudinary.com" ||
+			(configured != nil && host != "" && host == strings.ToLower(configured.Host))
+		if !approved || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+			return nil, errors.New("unapproved product image host")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := productImageClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, errors.New("product image unavailable")
+		}
+		reader = resp.Body
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, errors.New("product image exceeds byte limit")
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || !validProductImageSize(cfg) {
+		return nil, errors.New("invalid product image dimensions")
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
+}
+
+func validLocalImagePath(name string) bool {
+	return name != "." && filepath.IsLocal(filepath.FromSlash(name)) && !strings.Contains(name, "\\")
 }

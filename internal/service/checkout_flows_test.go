@@ -4,6 +4,7 @@ import (
 	"errors"
 	"ethnictouch/internal/models"
 	"ethnictouch/internal/repository"
+	"strings"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func (m *mockOrderRepoForCheckoutFlows) ConfirmStorePickup(orderID string) error
 	return nil
 }
 
-func (m *mockOrderRepoForCheckoutFlows) GetAllOrders(email string) ([]models.Order, error) {
+func (m *mockOrderRepoForCheckoutFlows) GetAllOrders(scope models.OrderListScope) ([]models.Order, error) {
 	return nil, nil
 }
 
@@ -94,6 +95,98 @@ func (m *mockOrderRepoForCheckoutFlows) MarkPickupNotificationSent(orderID strin
 
 type mockProductRepoForCheckoutFlows struct{}
 
+func TestCheckoutAttemptReturnsOriginalOrderAndRejectsChangedData(t *testing.T) {
+	repo := &mockOrderRepoForCheckoutFlows{orders: make(map[string]*models.Order)}
+	svc := NewOrderService(repo, nil, &mockProductRepoForCheckoutFlows{}, &mockConfigServiceForCheckout{}, nil)
+	svc.SetCheckoutAttemptLookup(func(id, userID, fingerprint string) (*models.Order, error) {
+		order := repo.orders[id]
+		if order != nil && (order.CheckoutUserID != userID || order.CheckoutFingerprint != fingerprint) {
+			return nil, repository.ErrCheckoutAttemptConflict
+		}
+		return order, nil
+	})
+	req := models.OrderCreateRequest{
+		UserID: "customer", CustomerEmail: "customer@example.invalid", CheckoutType: "pickup", PaymentMethod: "offline_qr",
+		AttemptID: "177491a7-bd8d-4040-a547-f10e19be2c11",
+		Items: []struct {
+			ProductID string `json:"productId"`
+			Quantity  int    `json:"quantity"`
+			Size      string `json:"size"`
+		}{{ProductID: "p_hyd_101", Quantity: 1}},
+	}
+	retry := req
+	first, _, _, err := svc.CreateOrder(&req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, _, err := svc.CreateOrder(&retry)
+	if err != nil || first.ID != second.ID || len(repo.orders) != 1 {
+		t.Fatalf("retry failed to reuse order: %v", err)
+	}
+	retry.ShippingName = "Changed name"
+	if _, _, _, err := svc.CreateOrder(&retry); !errors.Is(err, repository.ErrCheckoutAttemptConflict) {
+		t.Fatalf("changed checkout payload: got %v", err)
+	}
+}
+
+type preorderCheckoutProducts struct {
+	repository.ProductRepository
+}
+
+func (preorderCheckoutProducts) GetProducts(map[string]string) ([]models.Product, map[string]interface{}, error) {
+	return []models.Product{{ID: "preorder", Price: 499, Sizes: []string{"M"}, SizesStock: map[string]int{"M": 0}, IsPreorder: true}}, nil, nil
+}
+
+func TestCheckoutRejectsUnlistedPreorderSizeBeforePayment(t *testing.T) {
+	svc := NewOrderService(nil, nil, preorderCheckoutProducts{}, &mockConfigServiceForCheckout{}, nil)
+	_, _, _, err := svc.CreateOrder(&models.OrderCreateRequest{
+		CheckoutType: "pickup", PaymentMethod: "online", FulfilmentType: models.FulfilmentTypePreorderStorePickup,
+		Items: []struct {
+			ProductID string `json:"productId"`
+			Quantity  int    `json:"quantity"`
+			Size      string `json:"size"`
+		}{{ProductID: "preorder", Size: "XL", Quantity: 1}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "size is not offered") {
+		t.Fatalf("expected preorder size error, got %v", err)
+	}
+}
+
+type countingShippingCarrier struct {
+	DelhiveryService
+	requests int
+}
+
+func (c *countingShippingCarrier) CheckServiceability(string, int) (bool, float64, error) {
+	c.requests++
+	return true, 69, nil
+}
+
+func TestCheckoutShippingEstimateCacheUsesPinAndWeight(t *testing.T) {
+	carrier := &countingShippingCarrier{}
+	config := &mockConfigServiceForCheckout{}
+	svc := NewOrderService(nil, nil, nil, config, carrier)
+	for _, quote := range []struct {
+		pin      string
+		quantity int
+		subtotal int64
+		want     int64
+	}{
+		{"500032", 1, 10000, 6900},
+		{"500032", 1, 200000, 0},
+		{"500032", 2, 10000, 6900},
+		{"500033", 1, 10000, 6900},
+	} {
+		got, err := svc.QuoteDelivery("delivery", "Hyderabad", quote.pin, quote.quantity, quote.subtotal)
+		if err != nil || got != quote.want {
+			t.Fatalf("shipping estimate: got %d (%v), want %d", got, err, quote.want)
+		}
+	}
+	if carrier.requests != 3 {
+		t.Fatalf("carrier requests: got %d, want 3", carrier.requests)
+	}
+}
+
 func (m *mockProductRepoForCheckoutFlows) GetProducts(filters map[string]string) ([]models.Product, map[string]interface{}, error) {
 	return []models.Product{
 		{
@@ -103,17 +196,6 @@ func (m *mockProductRepoForCheckoutFlows) GetProducts(filters map[string]string)
 			Stock: 10,
 		},
 	}, map[string]interface{}{"total": 1}, nil
-}
-
-func (m *mockProductRepoForCheckoutFlows) CreateProduct(p *models.Product) error { return nil }
-func (m *mockProductRepoForCheckoutFlows) UpdateProduct(p *models.Product) error { return nil }
-func (m *mockProductRepoForCheckoutFlows) DeleteProduct(id string) error         { return nil }
-func (m *mockProductRepoForCheckoutFlows) GetReviews(productID string) ([]models.ProductReview, error) {
-	return nil, nil
-}
-func (m *mockProductRepoForCheckoutFlows) CreateReview(rev *models.ProductReview) error { return nil }
-func (m *mockProductRepoForCheckoutFlows) GetProductByID(id string) (*models.Product, error) {
-	return nil, nil
 }
 
 type mockConfigServiceForCheckout struct{}

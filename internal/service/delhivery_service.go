@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"ethnictouch/internal/models"
@@ -32,10 +33,22 @@ type DelhiveryService interface {
 	FetchTracking(ctx context.Context, waybills []string) (map[string][]models.ShipmentEvent, error)
 }
 
+// PincodeLocationService optionally resolves city and state metadata for a validated pincode.
+type PincodeLocationService interface {
+	LookupPincodeLocation(pincode string) (city, state string, ok bool)
+}
+
+type pincodeLocation struct {
+	city  string
+	state string
+}
+
 type liveDelhiveryService struct {
 	webhookSecret string
 	apiKey        string
 	mock          bool
+	locationMu    sync.RWMutex
+	locations     map[string]pincodeLocation
 }
 
 var ErrCarrierNotConfigured = errors.New("delivery carrier credentials are missing")
@@ -46,7 +59,116 @@ func NewDelhiveryService(secret, apiKey, provider string) DelhiveryService {
 		webhookSecret: secret,
 		apiKey:        strings.TrimSpace(apiKey),
 		mock:          provider == "mock",
+		locations:     make(map[string]pincodeLocation),
 	}
+}
+
+var indianStateCodes = map[string]string{
+	"AN": "Andaman and Nicobar Islands",
+	"AP": "Andhra Pradesh",
+	"AR": "Arunachal Pradesh",
+	"AS": "Assam",
+	"BR": "Bihar",
+	"CG": "Chhattisgarh",
+	"CT": "Chhattisgarh",
+	"CH": "Chandigarh",
+	"DD": "Dadra and Nagar Haveli and Daman and Diu",
+	"DL": "Delhi",
+	"DN": "Dadra and Nagar Haveli and Daman and Diu",
+	"GA": "Goa",
+	"GJ": "Gujarat",
+	"HP": "Himachal Pradesh",
+	"HR": "Haryana",
+	"JH": "Jharkhand",
+	"JK": "Jammu and Kashmir",
+	"KA": "Karnataka",
+	"KL": "Kerala",
+	"LA": "Ladakh",
+	"LD": "Lakshadweep",
+	"MH": "Maharashtra",
+	"ML": "Meghalaya",
+	"MN": "Manipur",
+	"MP": "Madhya Pradesh",
+	"MZ": "Mizoram",
+	"NL": "Nagaland",
+	"OD": "Odisha",
+	"OR": "Odisha",
+	"PB": "Punjab",
+	"PY": "Puducherry",
+	"RJ": "Rajasthan",
+	"SK": "Sikkim",
+	"TG": "Telangana",
+	"TN": "Tamil Nadu",
+	"TR": "Tripura",
+	"TS": "Telangana",
+	"UK": "Uttarakhand",
+	"UP": "Uttar Pradesh",
+	"UT": "Uttarakhand",
+	"WB": "West Bengal",
+}
+
+func normalizePincodeCity(city string) string {
+	city = strings.TrimSpace(city)
+	if city == "" {
+		return ""
+	}
+	parts := strings.Fields(strings.ToLower(city))
+	for i, part := range parts {
+		if len(part) > 0 {
+			parts[i] = strings.ToUpper(part[:1]) + part[1:]
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func normalizeStateCode(code string) string {
+	clean := strings.ToUpper(strings.TrimSpace(code))
+	if clean == "" {
+		return ""
+	}
+	if full, ok := indianStateCodes[clean]; ok {
+		return full
+	}
+	return strings.TrimSpace(code)
+}
+
+func (s *liveDelhiveryService) saveLocation(pincode, city, state string) {
+	city = normalizePincodeCity(city)
+	state = normalizeStateCode(state)
+	if city == "" && state == "" {
+		return
+	}
+	s.locationMu.Lock()
+	if s.locations == nil {
+		s.locations = make(map[string]pincodeLocation)
+	}
+	s.locations[pincode] = pincodeLocation{city: city, state: state}
+	s.locationMu.Unlock()
+}
+
+func (s *liveDelhiveryService) LookupPincodeLocation(pincode string) (string, string, bool) {
+	pincode = strings.TrimSpace(pincode)
+	s.locationMu.RLock()
+	loc, exists := s.locations[pincode]
+	s.locationMu.RUnlock()
+	if exists && (loc.city != "" || loc.state != "") {
+		return loc.city, loc.state, true
+	}
+	if s.mock {
+		switch {
+		case strings.HasPrefix(pincode, "500"):
+			return "Hyderabad", "Telangana", true
+		case strings.HasPrefix(pincode, "560"):
+			return "Bengaluru", "Karnataka", true
+		case strings.HasPrefix(pincode, "400"):
+			return "Mumbai", "Maharashtra", true
+		case strings.HasPrefix(pincode, "110"):
+			return "New Delhi", "Delhi", true
+		case strings.HasPrefix(pincode, "600"):
+			return "Chennai", "Tamil Nadu", true
+		}
+	}
+	return "", "", false
 }
 
 func (s *liveDelhiveryService) CheckServiceability(pincode string, weightGrams int) (bool, float64, error) {
@@ -56,6 +178,9 @@ func (s *liveDelhiveryService) CheckServiceability(pincode string, weightGrams i
 		}
 		if pincode == "999998" {
 			return false, 0, fmt.Errorf("carrier timeout connecting to Delhivery API")
+		}
+		if city, state, ok := s.LookupPincodeLocation(pincode); ok {
+			s.saveLocation(pincode, city, state)
 		}
 		return true, 59.0, nil
 	}
@@ -85,7 +210,9 @@ func (s *liveDelhiveryService) CheckServiceability(pincode string, weightGrams i
 	var result struct {
 		DeliveryCodes []struct {
 			PostalCode struct {
-				PrePaid string `json:"pre_paid"`
+				PrePaid   string `json:"pre_paid"`
+				City      string `json:"city"`
+				StateCode string `json:"state_code"`
 			} `json:"postal_code"`
 		} `json:"delivery_codes"`
 	}
@@ -95,6 +222,8 @@ func (s *liveDelhiveryService) CheckServiceability(pincode string, weightGrams i
 	}
 
 	if len(result.DeliveryCodes) > 0 && result.DeliveryCodes[0].PostalCode.PrePaid == "Y" {
+		pc := result.DeliveryCodes[0].PostalCode
+		s.saveLocation(pincode, pc.City, pc.StateCode)
 		if weightGrams <= 0 {
 			weightGrams = 500
 		}

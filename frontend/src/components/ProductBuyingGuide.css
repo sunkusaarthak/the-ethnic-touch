@@ -1,0 +1,229 @@
+.buying-guide-delivery-section {
+    padding-top: 1.5rem;
+    border-top: 1px solid #f0f0f0;
+    margin-bottom: 1.5rem;
+}
+.buying-guide-section-title {
+    margin: 0 0 1rem;
+    font-family: var(--font-heading);
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #333;
+}
+.buying-guide-panel { padding-top: 0.15rem; padding-bottom: 0.25rem; }
+.buying-guide-panel p { margin-block: 0 0.65rem; }
+.buying-guide__table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-block: 0.5rem 0.75rem; }
+.buying-guide__table caption { text-align: start; padding-block: .5rem; font-weight: 500; color: var(--color-text); }
+.buying-guide__table th, .buying-guide__table td { padding: .45rem .25rem; border-bottom: 1px solid #eee4da; text-align: start; }
+
+.buying-guide__preorder-note {
+    margin-bottom: 0.85rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 10px;
+    background: #f5f3ff;
+    border: 1px solid #ddd6fe;
+    color: #5b21b6;
+    font-size: var(--font-size-xs);
+    font-weight: 500;
+}
+
+.buying-guide__delivery {
+    margin-bottom: 0.85rem;
+}
+
+.buying-guide__label {
+    display: block;
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-light);
+    margin-bottom: 0.45rem;
+}
+
+.buying-guide__pincode-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 24rem;
+    padding: 4px 4px 4px 12px;
+    background: #fff;
+    border: 1.5px solid #e4d7c8;
+    border-radius: 12px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.buying-guide__pincode-bar:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px rgba(212, 163, 115, 0.14);
+}
+
+.buying-guide__pin-icon {
+    color: #8f5e36;
+    flex-shrink: 0;
+}
+
+.buying-guide-panel .buying-guide__pincode-bar input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    height: 36px;
+    padding: 0 0.25rem;
+    border: none;
+    outline: none;
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    color: var(--color-text);
+    letter-spacing: 0.04em;
+}
+
+.buying-guide-panel .buying-guide__pincode-bar input[type="text"]::placeholder {
+    letter-spacing: normal;
+    font-weight: 400;
+    color: #9e968e;
+}
+
+.buying-guide-panel .buying-guide__pincode-bar input[type="text"]:-webkit-autofill,
+.buying-guide-panel .buying-guide__pincode-bar input[type="text"]:-webkit-autofill:hover,
+.buying-guide-panel .buying-guide__pincode-bar input[type="text"]:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px #fff inset;
+    -webkit-text-fill-color: var(--color-text);
+}
+
+.buying-guide__check-btn {
+    flex-shrink: 0;
+    height: 36px;
+    padding: 0 1rem;
+    border: none;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #d4a373 0%, #c49363 100%);
+    color: #fff;
+    font-family: var(--font-body);
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.buying-guide__check-btn:hover:not(:disabled) {
+    background: linear-gradient(135deg, #c49363 0%, #b48353 100%);
+}
+
+.buying-guide__check-btn:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+
+.buying-guide__status {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    max-width: 28rem;
+    margin-bottom: 0.9rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    font-size: var(--font-size-sm);
+    line-height: 1.45;
+}
+
+.buying-guide__status svg {
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.buying-guide__status.is-available {
+    background: #f3faf5;
+    border: 1px solid #cce6d4;
+    color: #1f5c35;
+}
+
+.buying-guide__status.is-warning {
+    background: #fdf4f2;
+    border: 1px solid #f2cfc9;
+    color: #8b2e24;
+}
+
+.buying-guide__highlights {
+    list-style: none;
+    padding: 1.2rem 1.35rem;
+    margin: 1rem 0 0;
+    display: grid;
+    gap: 0.95rem;
+    background: #fffdf9;
+    border: 1px solid #efe4d7;
+    border-radius: 12px;
+}
+
+.buying-guide__highlights li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.85rem;
+}
+
+.buying-guide__highlights li + li {
+    padding-top: 0.95rem;
+    border-top: 1px solid #f2e8dc;
+}
+
+.buying-guide__highlights li svg {
+    color: #8f5e36;
+    flex-shrink: 0;
+    margin-top: 3px;
+}
+
+.buying-guide__highlights li div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+    color: var(--color-text-light);
+}
+
+.buying-guide__highlights li strong {
+    color: var(--color-text);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+}
+
+.buying-guide__policy-link {
+    display: inline-block;
+    color: #8f5e36;
+    font-size: var(--font-size-xs);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+.buying-guide__policy-link:hover { color: #6b4322; }
+
+.shopping-alert {
+    border: 1px solid rgba(212, 163, 115, 0.35);
+    padding: 1rem 1.15rem;
+    border-radius: 12px;
+    background: #fffdf9;
+    margin-bottom: 1.5rem;
+}
+.shopping-alert p { margin: 0.35rem 0; font-size: var(--font-size-sm); }
+.shopping-alert__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block: .35rem .5rem; }
+.shopping-alert select {
+    box-sizing: border-box;
+    height: 40px;
+    padding: 0 0.85rem;
+    max-width: 100%;
+    border: 1px solid #dcd6d0;
+    border-radius: 8px;
+    background: #fff;
+    font-size: var(--font-size-sm);
+}
+.shopping-alert button { min-height: 44px; padding: 0.45rem 1.1rem; border-radius: 50px; cursor: pointer; }
+.shopping-alert button:not(.btn-primary) { background: #fff; border: 1px solid #d4a373; color: #8f5e36; font-weight: 500; }
+
+.shopping-edit { max-width: 1200px; padding: 1.25rem 5% 3rem; margin-inline: auto; }
+.shopping-edit h1, .shopping-edit h2 { margin-block: .8rem; }
+.shopping-edit__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: 1rem; margin-block: 1rem; }
+.shopping-edit__grid a { display: grid; align-content: start; gap: .45rem; border-radius: .8rem; overflow: hidden; color: inherit; }
+.shopping-edit__grid img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; }

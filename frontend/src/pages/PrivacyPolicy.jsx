@@ -45,6 +45,8 @@ const PrivacyPolicy = () => {
                                 <li style={{ marginBottom: '0.5rem' }}><strong>Shipping Partners:</strong> Only the necessary delivery details are provided to our shipping partners to ensure your order reaches you safely.</li>
                             </ul>
                         </li>
+                        <li style={{ marginBottom: '1rem' }}><strong>Cookie choices.</strong> We use essential browser storage for your sign-in, bag, and privacy settings. If you allow optional cookies, we also remember visits to time an occasional prompt and load Instagram video embeds when you open a reel. You can change this choice using Cookie settings in the footer.</li>
+                        <li style={{ marginBottom: '1rem' }}><strong>Email preferences.</strong> Restock and drop alerts are sent for the requests you make. Promotions and discounts require a separate email choice. You can cancel shopping alerts and update promotional email preferences in your profile. Order messages are managed separately.</li>
                         <li><strong>Data Security:</strong> We implement industry-standard security measures to ensure your personal information is kept safe from unauthorized access.</li>
                     </ul>
                 </div>

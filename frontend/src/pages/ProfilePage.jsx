@@ -1,11 +1,44 @@
+import PromotionalEmailPreference from '../components/PromotionalEmailPreference';
+import SavedShoppingAlerts from '../components/SavedShoppingAlerts';
+import OrderAddressCompletionForm from '../components/OrderAddressCompletionForm';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, BrowserRouter } from 'react-router-dom';
+import { User, MapPin, Package, Ticket, Bell, LogOut, ChevronRight, ArrowLeft, AlertTriangle } from 'lucide-react';
 import CopyButton from '../components/CopyButton';
-import { signOut } from 'firebase/auth';
+import { signOut } from '@firebase/auth';
 import { auth, API_BASE_URL } from '../data/config';
 import apiClient from '../utils/apiClient';
 import { formatError } from '../utils/errors';
 import { isStorePickupOrder } from '../utils/orderFulfilment';
+import { getOptimizedImageUrl } from '../utils/imageHelper';
+import { createProductSlug } from '../utils/slugHelper';
+
+const ORDER_STATUS_LABELS = {
+    PENDING_PAYMENT: 'Payment Pending',
+    PAID: 'Confirmed & Paid',
+    PROCESSING: 'Preparing Order',
+    SHIPPED: 'Shipped',
+    OUT_FOR_DELIVERY: 'Out for Delivery',
+    DELIVERED: 'Delivered',
+    READY_FOR_PICKUP: 'Ready for Pickup',
+    COLLECTED: 'Collected',
+    CANCELLED: 'Cancelled',
+};
+
+function getOrderStatusDisplay(order) {
+    const raw = (order.trackingStatus || order.status || '').toUpperCase();
+    const label = ORDER_STATUS_LABELS[raw] || (raw ? raw.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) : 'Order Placed');
+    if (['READY_FOR_PICKUP', 'COLLECTED', 'DELIVERED', 'PAID'].includes(raw)) {
+        return { label, tone: 'success' };
+    }
+    if (raw === 'PENDING_PAYMENT') {
+        return { label, tone: 'warning' };
+    }
+    if (raw === 'CANCELLED') {
+        return { label, tone: 'danger' };
+    }
+    return { label, tone: 'neutral' };
+}
 
 const ProfilePage = ({ authUser, setProfileIncomplete }) => {
     const navigate = useNavigate();
@@ -37,7 +70,31 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
     const [orders, setOrders] = useState([]);
     const [coupons, setCoupons] = useState([]);
     const [activeTab, setActiveTab] = useState('profile');
+    const [mobileSectionOpen, setMobileSectionOpen] = useState(false);
+    const [addressEditOrderId, setAddressEditOrderId] = useState(null);
+    const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
+    const tabRefs = useRef({});
+
+    useEffect(() => {
+        if (!showSignOutConfirm) return;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setShowSignOutConfirm(false);
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [showSignOutConfirm]);
+
+    const performSignOut = () => {
+        setShowSignOutConfirm(false);
+        if (auth) {
+            signOut(auth).then(() => {
+                window.location.hash = '#/';
+            });
+        }
+    };
 
     const validateProfileForm = (cleaned) => {
         if (!cleaned.fullName) {
@@ -259,10 +316,79 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
         if (params.get('action') === 'add_address') {
             setActiveTab('addresses');
             setShowAddressForm(true);
+            setMobileSectionOpen(true);
+        } else if (params.get('action') === 'complete_reviews') {
+            navigate('/rate-orders', { replace: true });
         } else if (params.get('tab') === 'orders') {
             setActiveTab('orders');
+            setMobileSectionOpen(true);
+        } else if (params.get('tab') === 'coupons') {
+            setActiveTab('coupons');
+            setMobileSectionOpen(true);
         }
-    }, [location.search]);
+    }, [location.search, navigate]);
+
+    const profileSections = useMemo(() => ([
+        {
+            key: 'profile',
+            label: 'My Profile',
+            subtitle: 'Personal details & fit preferences',
+            Icon: User,
+        },
+        {
+            key: 'addresses',
+            label: 'Shipping Addresses',
+            subtitle: addresses.length > 0 ? `${addresses.length} saved ${addresses.length === 1 ? 'address' : 'addresses'}` : 'Manage delivery addresses',
+            Icon: MapPin,
+        },
+        {
+            key: 'orders',
+            label: 'Order History',
+            subtitle: orders.length > 0 ? `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}` : 'Track & view past orders',
+            Icon: Package,
+        },
+        {
+            key: 'coupons',
+            label: 'My Coupons',
+            subtitle: coupons.length > 0 ? `${coupons.length} available` : 'Loyalty & spin rewards',
+            Icon: Ticket,
+        },
+        {
+            key: 'notifications',
+            label: 'Notifications',
+            subtitle: 'Restock alerts & promotional emails',
+            Icon: Bell,
+        },
+    ]), [addresses.length, orders.length, coupons.length]);
+
+    const selectSection = useCallback((key) => {
+        setActiveTab(key);
+        setMobileSectionOpen(true);
+        if (key !== 'notifications') {
+            setSuccessVisible(false);
+            setMessage({ type: '', text: '' });
+        }
+    }, []);
+
+    const handleTabKeyDown = useCallback((e, index) => {
+        const keys = profileSections.map(s => s.key);
+        let nextIndex = null;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+            nextIndex = (index + 1) % keys.length;
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+            nextIndex = (index - 1 + keys.length) % keys.length;
+        } else if (e.key === 'Home') {
+            nextIndex = 0;
+        } else if (e.key === 'End') {
+            nextIndex = keys.length - 1;
+        }
+        if (nextIndex !== null) {
+            e.preventDefault();
+            const nextKey = keys[nextIndex];
+            tabRefs.current[nextKey]?.focus();
+            setActiveTab(nextKey);
+        }
+    }, [profileSections]);
 
     useEffect(() => () => {
         if (redirectTimer.current) {
@@ -346,14 +472,18 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
         }
     };
 
+    const rawReturnTo = new URLSearchParams(location.search).get('returnTo') || '';
+    const safeReturnTo = rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//') ? rawReturnTo : '';
+
     if (!authUser) {
+        const redirectTarget = `${location.pathname}${location.search || ''}`;
         return (
             <div className="profile-shell">
                 <div className="profile-card">
                     <p className="profile-eyebrow">Account</p>
                     <h1>Please sign in to view your profile</h1>
                     <p className="profile-help">Use the Sign In button in the header to continue.</p>
-                    <Link to="/auth" className="btn btn-primary" style={{display:'inline-block', marginTop:'1.5rem'}}>Go to Sign In</Link>
+                    <Link to={`/auth?redirect=${encodeURIComponent(redirectTarget)}`} className="btn btn-primary" style={{display:'inline-block', marginTop:'1.5rem'}}>Go to Sign In</Link>
                 </div>
             </div>
         );
@@ -376,6 +506,12 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
 
     return (
         <div className="profile-container">
+            {safeReturnTo && (
+                <Link to={safeReturnTo} className="site-back-link" style={{ marginBottom: '0.85rem' }}>
+                    <ArrowLeft size={16} aria-hidden="true" />
+                    <span>Back</span>
+                </Link>
+            )}
             {/* Header Section */}
             <div className="profile-header-card">
                 <div style={{
@@ -398,57 +534,95 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                     <h1 className="page-title" style={{ margin: 0, color: 'var(--color-text)' }}>
                         {form.fullName || 'Welcome to The Ethnic Touch'}
                     </h1>
-                    <p style={{ margin: '0.15rem 0 0', color: 'var(--color-text-light)', fontSize: 'var(--font-size-sm)' }}>{authUser.email}</p>
+                    <p style={{ margin: '0.15rem 0 0', color: 'var(--color-text-light)', fontSize: 'var(--font-size-sm)', overflowWrap: 'anywhere' }}>{authUser.email}</p>
                 </div>
             </div>
-
             {/* Main Content Layout */}
-            <div className="profile-dashboard-grid">
+            <div className={`profile-dashboard-grid ${mobileSectionOpen ? 'mobile-section-open' : ''}`}>
                 
-                {/* Sidemenu Panel */}
+                {/* Sidemenu / Mobile Account Hub Panel */}
                 <div className="profile-sidebar-panel">
-                    <ul className="profile-nav-menu" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                        <li 
-                            onClick={() => { setActiveTab('profile'); setSuccessVisible(false); setMessage({ type: '', text: '' }); }}
-                            className={`profile-nav-item ${activeTab === 'profile' ? 'active' : ''}`}
-                        >
-                            My Profile
-                        </li>
-                        <li 
-                            onClick={() => { setActiveTab('addresses'); setSuccessVisible(false); setMessage({ type: '', text: '' }); }}
-                            className={`profile-nav-item ${activeTab === 'addresses' ? 'active' : ''}`}
-                        >
-                            Shipping Addresses
-                        </li>
-                        <li 
-                            onClick={() => { setActiveTab('orders'); setSuccessVisible(false); setMessage({ type: '', text: '' }); }}
-                            className={`profile-nav-item ${activeTab === 'orders' ? 'active' : ''}`}
-                        >
-                            Order History
-                        </li>
-                        <li 
-                            onClick={() => { setActiveTab('coupons'); setSuccessVisible(false); setMessage({ type: '', text: '' }); }}
-                            className={`profile-nav-item ${activeTab === 'coupons' ? 'active' : ''}`}
-                        >
-                            My Coupons
-                        </li>
-                        <li 
-                            onClick={() => {
-                                if (auth) {
-                                    signOut(auth).then(() => {
-                                        window.location.hash = "#/";
-                                    });
-                                }
-                            }}
-                            className="profile-nav-item signout"
-                        >
-                            Sign Out
-                        </li>
+                    <ul
+                        className="profile-nav-menu"
+                        role="tablist"
+                        aria-label="Account sections"
+                        aria-orientation="vertical"
+                        style={{ listStyle: 'none', padding: 0, margin: 0 }}
+                    >
+                        {profileSections.map((section, idx) => {
+                            const IconComponent = section.Icon;
+                            const isActive = activeTab === section.key;
+                            return (
+                                <li
+                                    key={section.key}
+                                    role="presentation"
+                                    className={section.key === 'notifications' ? 'profile-notifications-nav profile-nav-row' : 'profile-nav-row'}
+                                >
+                                    <button
+                                        ref={el => { tabRefs.current[section.key] = el; }}
+                                        type="button"
+                                        id={`profile-tab-${section.key}`}
+                                        role="tab"
+                                        aria-selected={isActive}
+                                        aria-controls={`profile-panel-${section.key}`}
+                                        tabIndex={isActive ? 0 : -1}
+                                        onClick={() => selectSection(section.key)}
+                                        onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                                        className={`profile-nav-item ${isActive ? 'active' : ''}`}
+                                    >
+                                        <span className="profile-nav-icon-wrap" aria-hidden="true">
+                                            <IconComponent size={17} />
+                                        </span>
+                                        <span className="profile-nav-text">
+                                            <span className="profile-nav-label">{section.label}</span>
+                                            <span className="profile-nav-sub">{section.subtitle}</span>
+                                        </span>
+                                        <ChevronRight size={17} className="profile-nav-chevron" aria-hidden="true" />
+                                    </button>
+                                </li>
+                            );
+                        })}
                     </ul>
+                    <button
+                        type="button"
+                        onClick={() => setShowSignOutConfirm(true)}
+                        className="profile-nav-item signout"
+                    >
+                        <LogOut size={16} aria-hidden="true" />
+                        <span>Sign Out</span>
+                    </button>
+                </div>
+
+                {/* Mobile Back-to-Account Bar (Option A Drill-Down) */}
+                <div className="profile-mobile-backbar">
+                    <button
+                        type="button"
+                        className="profile-mobile-back-btn"
+                        onClick={() => setMobileSectionOpen(false)}
+                    >
+                        <ArrowLeft size={16} aria-hidden="true" />
+                        <span>Back to Account</span>
+                    </button>
                 </div>
 
                 {/* Content Panel */}
-                <div className="profile-content-panel">
+                <div
+                    className="profile-content-panel"
+                    role="tabpanel"
+                    id={`profile-panel-${activeTab}`}
+                    aria-labelledby={`profile-tab-${activeTab}`}
+                >
+                    {activeTab === 'notifications' && (
+                        <section className="profile-state-panel" aria-labelledby="profile-notifications-heading">
+                            <header className="profile-panel-heading">
+                                <h2 className="section-title" id="profile-notifications-heading">Notifications</h2>
+                            </header>
+                            <div className="account-preferences">
+                                <SavedShoppingAlerts key={authUser.uid} user={authUser} />
+                                <PromotionalEmailPreference key={authUser.uid + "-promotions"} user={authUser} />
+                            </div>
+                        </section>
+                    )}
                     
                     {/* TAB: PROFILE */}
                     {activeTab === 'profile' && (
@@ -652,9 +826,9 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
 
                     {/* TAB: ADDRESSES */}
                     {activeTab === 'addresses' && (
-                        <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', borderBottom: '1px solid #f0f0f0', paddingBottom: '1rem' }}>
-                                <h2 className="section-title" style={{ margin: 0, color: 'var(--color-text)' }}>Saved Addresses Book</h2>
+                        <div className="profile-state-panel">
+                            <header className="profile-panel-heading">
+                                <h2 className="section-title">Saved Addresses Book</h2>
                                 <button 
                                     type="button" 
                                     onClick={() => {
@@ -667,7 +841,7 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                 >
                                     {showAddressForm ? 'Close Form' : '+ Add Address'}
                                 </button>
-                            </div>
+                            </header>
 
                             {showAddressForm && (
                                 <form onSubmit={handleAddressSubmit} className="form-linear-layout" style={{ 
@@ -716,7 +890,7 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                             )}
 
                             {addresses.length === 0 ? (
-                                <p style={{ color: '#888', textAlign: 'center', marginTop: '2rem' }}>No shipping addresses added yet.</p>
+                                <div className="profile-empty-state"><p>No shipping addresses added yet.</p></div>
                             ) : (
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '1.25rem' }}>
                                     {addresses.map(addr => (
@@ -769,101 +943,174 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
 
                     {/* TAB: ORDERS */}
                     {activeTab === 'orders' && (
-                        <div>
-                            <h2 className="section-title" style={{ marginBottom: '1.5rem', borderBottom: '1px solid #f0f0f0', paddingBottom: '1rem', color: 'var(--color-text)' }}>Order History</h2>
+                        <div className="profile-state-panel">
+                            <header className="profile-panel-heading"><h2 className="section-title">Order History</h2></header>
                             {orders.length === 0 ? (
-                                <p style={{ color: '#888', textAlign: 'center', marginTop: '2rem' }}>You have not placed any orders yet.</p>
+                                <div className="profile-empty-state"><p>You have not placed any orders yet.</p></div>
                             ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                                    {orders.map(order => (
-                                        <div key={order.id} style={{ border: '1px solid #eee', borderRadius: '8px', padding: '1.25rem', backgroundColor: '#fafafa' }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.8rem', borderBottom: '1px solid #eee', paddingBottom: '0.8rem', marginBottom: '1rem' }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                                    <span style={{ fontSize: 'var(--font-size-sm)', color: '#888' }}>Order ID:</span>
-                                                    <Link className="order-history-link" to={`/profile/orders/${encodeURIComponent(order.id)}`}>{order.id}</Link>
-                                                    <CopyButton text={order.id} label="Copy ID" />
-                                                    <Link className="order-history-link" to={`/profile/orders/${encodeURIComponent(order.id)}`} aria-label={`View order ${order.id}`}>View order</Link>
-                                                </div>
-                                                <div>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <div className="order-history-list">
+                                    {orders.map(order => {
+                                        const statusInfo = getOrderStatusDisplay(order);
+                                        const needsShippingAddress = !isStorePickupOrder(order) &&
+                                            !['cancelled', 'payment_failed', 'refunded', 'dispatching', 'shipped', 'delivered', 'dispatched_instant'].includes((order.status || '').toLowerCase()) &&
+                                            !(order.shippingAddress || '').trim();
+                                        const isEditingAddressHere = addressEditOrderId === order.id;
+                                        return (
+                                            <article key={order.id} className="order-history-card">
+                                                <div className="order-history-card__top">
+                                                    <div className="order-history-card__id-group">
+                                                        <span className="order-history-meta-label">Order ID</span>
+                                                        <div className="order-history-id-row">
+                                                            <code className="order-history-id-code">#{order.id}</code>
+                                                            <CopyButton text={order.id} label="Copy ID" />
+                                                        </div>
+                                                    </div>
+                                                    <div className="order-history-card__badges">
+                                                        {needsShippingAddress && (
+                                                            <span className="order-badge order-badge--warning">Address Needed to Ship</span>
+                                                        )}
                                                         {order.isPreorder && (
-                                                            <span style={{ fontSize: '0.72rem', background: '#7c3aed', color: '#ffffff', padding: '2px 8px', borderRadius: '12px', fontWeight: '700', letterSpacing: '0.5px' }}>
-                                                                PREORDER
-                                                            </span>
+                                                            <span className="order-badge order-badge--preorder">Preorder</span>
                                                         )}
                                                         {order.fulfilmentType === 'PREORDER_STORE_PICKUP' && (
-                                                            <span style={{ fontSize: '0.72rem', background: '#f3e8ff', color: '#7e22ce', padding: '2px 8px', borderRadius: '12px', fontWeight: '600' }}>
-                                                                🏪 Store Pickup
-                                                            </span>
+                                                            <span className="order-badge order-badge--pickup">Store Pickup</span>
                                                         )}
                                                         {order.fulfilmentType === 'PREORDER_HOME_DELIVERY' && (
-                                                            <span style={{ fontSize: '0.72rem', background: '#dbeafe', color: '#1d4ed8', padding: '2px 8px', borderRadius: '12px', fontWeight: '600' }}>
-                                                                🚚 Preorder Delivery
-                                                            </span>
+                                                            <span className="order-badge order-badge--delivery">Preorder Delivery</span>
                                                         )}
-                                                        <span style={{ 
-                                                            fontSize: 'var(--font-size-sm)', 
-                                                            color: order.status === 'READY_FOR_PICKUP' ? '#15803d' : order.status === 'COLLECTED' ? '#166534' : '#b97a66', 
-                                                            background: order.status === 'READY_FOR_PICKUP' ? '#dcfce7' : order.status === 'COLLECTED' ? '#f0fdf4' : 'transparent',
-                                                            padding: ['READY_FOR_PICKUP', 'COLLECTED'].includes(order.status) ? '2px 8px' : '0',
-                                                            borderRadius: '12px',
-                                                            fontWeight: '600', 
-                                                            textTransform: 'uppercase' 
-                                                        }}>
-                                                            {order.trackingStatus ? order.trackingStatus.replaceAll('_', ' ') : order.status === 'READY_FOR_PICKUP' ? 'Ready for Pickup 🎉' : order.status === 'COLLECTED' ? 'Collected ✓' : order.status}
+                                                        <span className={`order-badge order-badge--${statusInfo.tone}`}>
+                                                            {statusInfo.label}
                                                         </span>
                                                     </div>
                                                 </div>
-                                            </div>
 
-                                            <div className="form-grid-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-                                                <div>
-                                                    <h5 style={{ margin: '0 0 0.5rem', fontSize: 'var(--font-size-xs)', color: '#888', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Items</h5>
-                                                    <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                                                        {order.items && order.items.map((it, idx) => {
-                                                             const qty = it.quantity || 1;
-                                                             const unitPrice = it.priceAtQty || 0;
-                                                             const lineTotal = unitPrice * qty;
-                                                             return (
-                                                                 <li key={it.productId || idx} style={{ fontSize: 'var(--font-size-sm)', color: '#333', padding: '0.4rem 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                                     <div>
-                                                                         <span>{it.productName || it.productId}</span>
-                                                                         {(it.isPreorder || order.isPreorder) && (
-                                                                             <span style={{ fontSize: '0.65rem', background: '#f3e8ff', color: '#7e22ce', padding: '1px 6px', borderRadius: '4px', marginLeft: '6px', fontWeight: '700' }}>
-                                                                                 PREORDER
-                                                                             </span>
-                                                                         )}
-                                                                         {it.size && (
-                                                                             <span style={{ fontSize: 'var(--font-size-xs)', background: '#fff0e9', color: '#b97a66', padding: '1px 6px', borderRadius: '4px', marginLeft: '6px', fontWeight: '500' }}>
-                                                                                 Size: {it.size}
-                                                                             </span>
-                                                                         )}
-                                                                         <strong style={{ marginLeft: '6px', color: '#555' }}>x {qty}</strong>
-                                                                     </div>
-                                                                     <div style={{ textAlign: 'right' }}>
-                                                                         <span style={{ fontWeight: '500' }}>₹{lineTotal.toLocaleString('en-IN')}</span>
-                                                                         {qty > 1 && (
-                                                                             <span style={{ display: 'block', fontSize: 'var(--font-size-xs)', color: '#888' }}>
-                                                                                 (₹{unitPrice.toLocaleString('en-IN')} each)
-                                                                             </span>
-                                                                         )}
-                                                                     </div>
-                                                                 </li>
-                                                             );
-                                                         })}
-                                                    </ul>
-                                                </div>
-                                                <div style={{ borderLeft: '1px solid #eee', paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                                                    <div style={{ marginBottom: '0.5rem' }}>
-                                                        <span style={{ fontSize: 'var(--font-size-xs)', color: '#888' }}>Date:</span>
-                                                        <span style={{ display: 'block', fontSize: 'var(--font-size-sm)', fontWeight: '500' }}>{new Date(order.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}</span>
+                                                {needsShippingAddress && (
+                                                    <div className="order-missing-address-banner">
+                                                        <div className="order-missing-address-banner__copy">
+                                                            <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                                            <div>
+                                                                <strong>Complete your street address to ship</strong>
+                                                                <p>
+                                                                    Verified pincode: <strong>{[order.shippingCity, order.shippingState, order.shippingZipCode].filter(Boolean).join(', ')}</strong>. Add your flat/house &amp; street address so we can book courier dispatch.
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                        <div className="order-missing-address-banner__actions">
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-primary"
+                                                                style={{ padding: '0.45rem 1.05rem', fontSize: '0.82rem', minHeight: '38px' }}
+                                                                onClick={() => setAddressEditOrderId(prev => (prev === order.id ? null : order.id))}
+                                                            >
+                                                                {isEditingAddressHere ? 'Close Form' : 'Complete Delivery Address'}
+                                                            </button>
+                                                        </div>
                                                     </div>
+                                                )}
+
+                                                {needsShippingAddress && isEditingAddressHere && (
+                                                    <div style={{ marginBottom: '1rem' }}>
+                                                        <OrderAddressCompletionForm
+                                                            compact
+                                                            order={order}
+                                                            title="Complete Delivery Street Address"
+                                                            subtitle="Add your house/flat number, street, and optional landmark for this order."
+                                                            onAddressSaved={(updatedOrder) => {
+                                                                setOrders(prev => prev.map(item => (item.id === updatedOrder.id ? updatedOrder : item)));
+                                                                setAddressEditOrderId(null);
+                                                                loadAddresses();
+                                                            }}
+                                                        />
+                                                    </div>
+                                                )}
+
+                                                <div className="order-history-card__body">
                                                     <div>
-                                                        <span style={{ fontSize: 'var(--font-size-xs)', color: '#888' }}>Order total:</span>
-                                                        <span style={{ display: 'block', fontSize: 'var(--font-size-h3)', color: '#b97a66', fontWeight: '600' }}>₹{order.totalAmount.toLocaleString('en-IN')}</span>
+                                                        <h3 className="order-history-section-label">Items</h3>
+                                                        <ul className="order-history-items">
+                                                            {order.items && order.items.map((it, idx) => {
+                                                                const qty = it.quantity || 1;
+                                                                const unitPrice = it.priceAtQty || 0;
+                                                                const lineTotal = unitPrice * qty;
+                                                                const itemName = it.productName || it.productId || 'Handcrafted Kurti';
+                                                                const itemSlug = createProductSlug(itemName);
+                                                                const itemHref = it.productId ? `/product/${encodeURIComponent(it.productId)}${itemSlug ? `/${itemSlug}` : ''}` : '';
+                                                                return (
+                                                                    <li key={`${it.productId || idx}-${it.size || idx}`} className="order-history-item">
+                                                                        <div className="order-history-item__main">
+                                                                            {itemHref ? (
+                                                                                <Link to={itemHref} className="order-history-item__thumb-link" aria-label={`View ${itemName}`}>
+                                                                                    <img
+                                                                                        className="order-history-item__thumb"
+                                                                                        src={getOptimizedImageUrl(it.imageUrl || '/navbar-logo.png')}
+                                                                                        alt={itemName}
+                                                                                        loading="lazy"
+                                                                                    />
+                                                                                </Link>
+                                                                            ) : (
+                                                                                <img
+                                                                                    className="order-history-item__thumb"
+                                                                                    src={getOptimizedImageUrl(it.imageUrl || '/navbar-logo.png')}
+                                                                                    alt={itemName}
+                                                                                    loading="lazy"
+                                                                                />
+                                                                            )}
+                                                                            <div className="order-history-item__info">
+                                                                                {itemHref ? (
+                                                                                    <Link to={itemHref} className="order-history-item__name order-history-item__name--link">
+                                                                                        {itemName}
+                                                                                    </Link>
+                                                                                ) : (
+                                                                                    <span className="order-history-item__name">{itemName}</span>
+                                                                                )}
+                                                                                <div className="order-history-item__meta">
+                                                                                    {(it.isPreorder || order.isPreorder) && (
+                                                                                        <span className="order-item-pill order-item-pill--preorder">Preorder</span>
+                                                                                    )}
+                                                                                    {it.size && (
+                                                                                        <span className="order-item-pill order-item-pill--size">Size: {it.size}</span>
+                                                                                    )}
+                                                                                    <span className="order-item-qty">Qty {qty}</span>
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="order-history-item__price">
+                                                                            <strong>₹{lineTotal.toLocaleString('en-IN')}</strong>
+                                                                            {qty > 1 && (
+                                                                                <span>(₹{unitPrice.toLocaleString('en-IN')} each)</span>
+                                                                            )}
+                                                                        </div>
+                                                                    </li>
+                                                                );
+                                                            })}
+                                                        </ul>
+                                                    </div>
+                                                    <div className="order-summary-meta">
+                                                        <div className="order-summary-meta__cell">
+                                                            <span className="order-history-meta-label">Ordered On</span>
+                                                            <strong className="order-summary-meta__date">
+                                                                {new Date(order.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
+                                                            </strong>
+                                                        </div>
+                                                        <div className="order-summary-meta__cell">
+                                                            <span className="order-history-meta-label">Order Total</span>
+                                                            <strong className="order-summary-meta__total">
+                                                                ₹{order.totalAmount.toLocaleString('en-IN')}
+                                                            </strong>
+                                                        </div>
                                                     </div>
                                                 </div>
-                                            </div>
+
+                                                <div className="order-history-card__actions">
+                                                    <Link
+                                                        className="order-history-detail-link"
+                                                        to={`/profile/orders/${encodeURIComponent(order.id)}`}
+                                                        aria-label={`View details for order ${order.id}`}
+                                                    >
+                                                        <span>View Order Details</span>
+                                                        <ChevronRight size={16} aria-hidden="true" />
+                                                    </Link>
+                                                </div>
 
                                             {order.trackingNumber && (
                                                 <div style={{ marginTop: '1rem', background: '#eaf3fc', padding: '0.75rem 1rem', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -907,17 +1154,17 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                 }
 
                                                 return (
-                                                    <div style={{ marginTop: '0.8rem', background: '#FAF3ED', border: '1px solid #FFE5D9', borderRadius: '6px', padding: '0.75rem 1rem', fontSize: '0.82rem', color: '#5C5854' }}>
-                                                        <strong style={{ color: '#8F5E36' }}>📍 Pickup Location: {locName}</strong>
-                                                        {formattedAddress && <div style={{ marginTop: '0.2rem' }}>{formattedAddress}</div>}
-                                                        <div style={{ marginTop: '0.25rem', color: '#78716c', fontSize: '0.78rem' }}>
+                                                    <div style={{ marginTop: '0.85rem', background: '#FAF3ED', border: '1px solid #EBD7C5', borderRadius: '8px', padding: '0.8rem 1rem', fontSize: '0.84rem', color: '#3D3732' }}>
+                                                        <strong style={{ color: '#6E4221' }}>Pickup Location: {locName}</strong>
+                                                        {formattedAddress && <div style={{ marginTop: '0.25rem' }}>{formattedAddress}</div>}
+                                                        <div style={{ marginTop: '0.3rem', color: '#524B45', fontSize: '0.8rem' }}>
                                                             {snap.estimatedPickupDate && <span>Ready window: <strong>{snap.estimatedPickupDate}</strong> &bull; </span>}
                                                             {snap.availability ? <span>Timings: <strong>{snap.availability}</strong></span> : <span>Timings: <strong>Fri - Sun, 7PM - 11PM</strong></span>}
                                                             {snap.contactInfo && <span> &bull; Desk: <strong>{snap.contactInfo}</strong></span>}
                                                         </div>
                                                         {snap.mapsLink && (
-                                                            <div style={{ marginTop: '0.35rem' }}>
-                                                                <a href={snap.mapsLink} target="_blank" rel="noopener noreferrer" style={{ color: '#b97a66', fontWeight: '600', textDecoration: 'underline' }}>
+                                                            <div style={{ marginTop: '0.4rem' }}>
+                                                                <a href={snap.mapsLink} target="_blank" rel="noopener noreferrer" style={{ color: '#7A4B2A', fontWeight: '600', textDecoration: 'underline' }}>
                                                                     View Store on Google Maps ↗
                                                                 </a>
                                                             </div>
@@ -925,8 +1172,9 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                     </div>
                                                 );
                                             })()}
-                                        </div>
-                                    ))}
+                                            </article>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>
@@ -934,12 +1182,12 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
 
                     {/* TAB: COUPONS */}
                     {activeTab === 'coupons' && (
-                        <div>
-                            <h2 className="section-title" style={{ marginBottom: '1.5rem', borderBottom: '1px solid #f0f0f0', paddingBottom: '1rem', color: 'var(--color-text)' }}>My Loyalty Coupons</h2>
+                        <div className="profile-state-panel">
+                            <header className="profile-panel-heading"><h2 className="section-title">My Loyalty Coupons</h2></header>
                             {coupons.length === 0 ? (
-                                <p style={{ color: '#888', textAlign: 'center', marginTop: '2rem' }}>No dynamic coupons issued to your email yet.</p>
+                                <div className="profile-empty-state"><p>No loyalty coupons yet.</p></div>
                             ) : (
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '1.4rem' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 230px), 1fr))', gap: '1.4rem' }}>
                                     {coupons.map(c => (
                                         <div key={c.id} style={{
                                             border: '2px dashed #e4b39b',
@@ -971,9 +1219,10 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                 <strong style={{
                                                     fontSize: '1.05rem',
                                                     fontFamily: 'monospace',
-                                                    color: '#b97a66',
+                                                    color: '#6E4221',
                                                     letterSpacing: '1px',
-                                                    whiteSpace: 'nowrap'
+                                                    minWidth: 0,
+                                                    overflowWrap: 'anywhere'
                                                 }}>
                                                     {c.code}
                                                 </strong>
@@ -985,7 +1234,7 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                 {c.type === 'percentage' ? `${c.value}% OFF` : `₹${c.value} OFF`}
                                             </h4>
                                             
-                                            <p style={{ margin: '0 0 0.5rem', fontSize: '0.78rem', color: '#777' }}>
+                                            <p style={{ margin: '0 0 0.5rem', fontSize: '0.78rem', color: '#5C5854' }}>
                                                 Min order of ₹{c.minOrder.toLocaleString('en-IN')}
                                             </p>
 
@@ -1036,7 +1285,7 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                 );
                                             })()}
 
-                                            {/* Status & Usage Bar */}
+                                            {/* Coupon status */}
                                             <div style={{
                                                 marginTop: '0.8rem',
                                                 paddingTop: '0.6rem',
@@ -1045,9 +1294,6 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                 color: '#555'
                                             }}>
                                                 <div>Status: <strong style={{ color: c.isActive ? '#15803d' : '#b91c1c' }}>{c.isActive ? 'Active' : 'Redeemed'}</strong></div>
-                                                <div style={{ fontSize: '0.74rem', color: '#777', marginTop: '0.15rem' }}>
-                                                    Used: {c.usedCount} / {c.usageLimit} times
-                                                </div>
                                             </div>
                                         </div>
                                     ))}
@@ -1058,6 +1304,50 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
 
                 </div>
             </div>
+
+            <div className="profile-mobile-signout-wrap">
+                <button
+                    type="button"
+                    className="profile-mobile-signout-btn"
+                    onClick={() => setShowSignOutConfirm(true)}
+                >
+                    <LogOut size={16} aria-hidden="true" />
+                    <span>Sign Out</span>
+                </button>
+            </div>
+
+            {showSignOutConfirm && (
+                <div
+                    className="profile-confirm-backdrop"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="signout-confirm-title"
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget) setShowSignOutConfirm(false);
+                    }}
+                >
+                    <div className="profile-confirm-dialog">
+                        <h3 id="signout-confirm-title">Sign out of your account?</h3>
+                        <p>You can sign back in anytime to view your orders, saved addresses, and rewards.</p>
+                        <div className="profile-confirm-actions">
+                            <button
+                                type="button"
+                                className="profile-confirm-cancel"
+                                onClick={() => setShowSignOutConfirm(false)}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="profile-confirm-submit"
+                                onClick={performSignOut}
+                            >
+                                Yes, Sign Out
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

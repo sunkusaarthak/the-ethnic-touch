@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html"
 	"log"
@@ -26,6 +27,7 @@ type EmailService interface {
 	SendOrderConfirmation(order *models.Order) error
 	SendOrderShipped(order *models.Order, trackingNumber string) error
 	SendOrderPickedUp(order *models.Order) error
+	SendPreorderReady(order *models.Order) error
 	GeneratePreview(previewType string) (subject string, html string, err error)
 }
 
@@ -35,7 +37,7 @@ type emailService struct {
 }
 
 // NewEmailService instantiates an EmailService
-func NewEmailService(cfg *config.Config) EmailService {
+func NewEmailService(cfg *config.Config) *emailService {
 	return &emailService{
 		cfg: cfg,
 		resendClient: &http.Client{
@@ -159,6 +161,10 @@ func writeSMTPBody(client *smtp.Client, msg []byte) error {
 
 // SendEmail submits HTML and plain-text email through the configured provider.
 func (s *emailService) SendEmail(to, subject, htmlBody, textBody string) error {
+	return s.sendEmail(to, subject, htmlBody, textBody, "")
+}
+
+func (s *emailService) sendEmail(to, subject, htmlBody, textBody, idempotencyKey string) error {
 	to = strings.TrimSpace(to)
 	if to == "" {
 		return fmt.Errorf("recipient email address is empty")
@@ -192,7 +198,7 @@ func (s *emailService) SendEmail(to, subject, htmlBody, textBody string) error {
 	cleanReplyTo := sanitizeHeaderField(replyTo)
 
 	if apiKey := s.resendAPIKey(); apiKey != "" {
-		return s.sendViaResend(apiKey, cleanFromName, cleanReplyTo, cleanTo, cleanSubject, htmlBody, textBody)
+		return s.sendViaResend(apiKey, cleanFromName, cleanReplyTo, cleanTo, cleanSubject, htmlBody, textBody, idempotencyKey)
 	}
 
 	// Mock / Preview Mode when credentials are not configured
@@ -359,7 +365,7 @@ func (s *emailService) SendOrderConfirmation(order *models.Order) error {
 	html := renderOrderConfirmationHTML(order)
 	text := renderOrderConfirmationText(order)
 
-	return s.SendEmail(order.CustomerEmail, orderConfirmationSubject(order), html, text)
+	return s.sendEmail(order.CustomerEmail, orderConfirmationSubject(order), html, text, "order-confirmation/"+order.ID)
 }
 
 func orderConfirmationSubject(order *models.Order) string {
@@ -403,9 +409,8 @@ func (s *emailService) SendOrderPickedUp(order *models.Order) error {
 	html := renderOrderPickedUpHTML(order)
 	text := renderOrderPickedUpText(order)
 
-	return s.SendEmail(order.CustomerEmail, subject, html, text)
+	return s.sendEmail(order.CustomerEmail, subject, html, text, "order-picked-up/"+order.ID)
 }
-
 
 // GeneratePreview creates realistic sample data and renders email templates for dev preview
 func (s *emailService) GeneratePreview(previewType string) (string, string, error) {
@@ -516,7 +521,6 @@ func (s *emailService) GeneratePreview(previewType string) (string, string, erro
 	}
 }
 
-
 // -------------------------------------------------------------------------
 // TEMPLATE BUILDERS (Haute Couture • 95% Mobile First • No Emojis • Vector SVGs)
 // -------------------------------------------------------------------------
@@ -534,14 +538,14 @@ const (
 			</tr>
 		</table>
 	</a>`
-	iconBoxSVG     = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>`
-	iconPinSVG     = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>`
-	iconClockSVG   = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
-	iconTruckSVG   = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>`
-	iconShieldSVG  = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`
-	iconPhoneSVG   = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>`
-	iconMailSVG    = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>`
-	iconCheckmarkSVG = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2E7D32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block; margin: 0 auto;"><polyline points="20 6 9 17 4 12"></polyline></svg>`
+	iconBoxSVG          = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>`
+	iconPinSVG          = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>`
+	iconClockSVG        = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
+	iconTruckSVG        = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>`
+	iconShieldSVG       = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`
+	iconPhoneSVG        = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>`
+	iconMailSVG         = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>`
+	iconCheckmarkSVG    = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2E7D32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block; margin: 0 auto;"><polyline points="20 6 9 17 4 12"></polyline></svg>`
 	iconPendingClockSVG = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block; margin: 0 auto;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
 )
 
@@ -736,17 +740,37 @@ func renderOrderConfirmationHTML(order *models.Order) string {
 		}
 
 		safeShippingName := html.EscapeString(order.ShippingName)
-		safeShippingAddress := html.EscapeString(order.ShippingAddress)
 		safeShippingCity := html.EscapeString(order.ShippingCity)
 		safeShippingState := html.EscapeString(order.ShippingState)
 		safeShippingZIP := html.EscapeString(order.ShippingZIPCode)
-		shippingAddress := fmt.Sprintf("%s, %s, %s - %s", safeShippingAddress, safeShippingCity, safeShippingState, safeShippingZIP)
 		phoneDisplay := ""
 		if order.ShippingPhone != "" && order.ShippingPhone != "0000000000" {
 			phoneDisplay = fmt.Sprintf("<br/>%s <strong>Phone:</strong> %s", iconPhoneSVG, html.EscapeString(order.ShippingPhone))
 		}
 
-		fulfillmentCardHTML = fmt.Sprintf(`
+		if strings.TrimSpace(order.ShippingAddress) == "" {
+			cityStatePin := formatLocalityPin(safeShippingCity, safeShippingState, safeShippingZIP)
+			orderURL := fmt.Sprintf("https://www.theethnictouch.com/profile/orders/%s", url.PathEscape(order.ID))
+			contextIntroText = fmt.Sprintf("Hi %s, your payment is confirmed! Add your street address below so we can dispatch your order right away.", safeName)
+			fulfillmentCardHTML = fmt.Sprintf(`
+		<!-- Delivery Street Address Pending Card -->
+		<div style="background: #FFF8EB; border: 1px solid #F0CFA0; border-radius: 8px; padding: 16px 18px; margin-bottom: 22px;">
+			<div style="font-size: 11px; font-weight: 700; color: #7A4100; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;">
+				%s Delivery Street Address Pending
+			</div>
+			<div style="font-size: 14.5px; font-weight: 700; color: #1E1A17; margin-bottom: 4px;">%s</div>
+			<div style="font-size: 13px; color: #5C554E; line-height: 1.6; margin-bottom: 12px;">
+				Verified Delivery Area: <strong>%s</strong>%s
+			</div>
+			<a href="%s" style="display: inline-block; background-color: #8C5835; color: #FFFFFF; padding: 10px 20px; border-radius: 999px; font-size: 13px; font-weight: 700; text-decoration: none;">
+				Complete Delivery Address &rarr;
+			</a>
+		</div>`, iconPinSVG, safeShippingName, cityStatePin, phoneDisplay, orderURL)
+		} else {
+			safeShippingAddress := html.EscapeString(order.ShippingAddress)
+			shippingAddress := fmt.Sprintf("%s, %s", safeShippingAddress, formatLocalityPin(safeShippingCity, safeShippingState, safeShippingZIP))
+
+			fulfillmentCardHTML = fmt.Sprintf(`
 		<!-- Delivery Destination Card -->
 		<div style="background: #FAF8F5; border-radius: 8px; padding: 16px 18px; margin-bottom: 22px;">
 			<div style="font-size: 11px; font-weight: 700; color: #78451D; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;">
@@ -757,6 +781,7 @@ func renderOrderConfirmationHTML(order *models.Order) string {
 				%s%s
 			</div>
 		</div>`, iconPinSVG, safeShippingName, shippingAddress, phoneDisplay)
+		}
 	}
 
 	// Discount & Coupon Row
@@ -782,8 +807,6 @@ func renderOrderConfirmationHTML(order *models.Order) string {
 			<td style="padding: 7px 0; font-size: 13px; font-weight: 700; color: #78451D; text-align: right;">%s (FREE)</td>
 		</tr>`, html.EscapeString(order.UnlockedGift))
 	}
-
-
 
 	itemsHTML := renderOrderItemsTable(order.Items)
 	subtotalAmt := order.TotalAmount + order.DiscountAmt
@@ -963,13 +986,19 @@ func renderOrderConfirmationText(order *models.Order) string {
 		} else {
 			sb.WriteString(fmt.Sprintf("Thanks for your order. Order #%s is confirmed and we’re getting it ready to ship.\n\n", safeOrderID))
 		}
-		sb.WriteString("DELIVERY DESTINATION:\n")
-		sb.WriteString(fmt.Sprintf("%s\n%s, %s, %s - %s\n",
-			sanitizeEmailText(order.ShippingName),
-			sanitizeEmailText(order.ShippingAddress),
-			sanitizeEmailText(order.ShippingCity),
-			sanitizeEmailText(order.ShippingState),
-			sanitizeEmailText(order.ShippingZIPCode)))
+		if strings.TrimSpace(order.ShippingAddress) == "" {
+			sb.WriteString("DELIVERY STREET ADDRESS PENDING:\n")
+			sb.WriteString(fmt.Sprintf("%s\nVerified Pincode: %s\n",
+				sanitizeEmailText(order.ShippingName),
+				formatLocalityPin(sanitizeEmailText(order.ShippingCity), sanitizeEmailText(order.ShippingState), sanitizeEmailText(order.ShippingZIPCode))))
+			sb.WriteString(fmt.Sprintf("Complete your address here: https://www.theethnictouch.com/profile/orders/%s\n", url.PathEscape(order.ID)))
+		} else {
+			sb.WriteString("DELIVERY DESTINATION:\n")
+			sb.WriteString(fmt.Sprintf("%s\n%s, %s\n",
+				sanitizeEmailText(order.ShippingName),
+				sanitizeEmailText(order.ShippingAddress),
+				formatLocalityPin(sanitizeEmailText(order.ShippingCity), sanitizeEmailText(order.ShippingState), sanitizeEmailText(order.ShippingZIPCode))))
+		}
 		if order.ShippingPhone != "" && order.ShippingPhone != "0000000000" {
 			sb.WriteString(fmt.Sprintf("Phone: %s\n", sanitizeEmailText(order.ShippingPhone)))
 		}
@@ -1351,4 +1380,116 @@ func renderOrderPickedUpText(order *models.Order) string {
 	sb.WriteString("Order support: theethnictouchsupport@gmail.com | +91 7674855289\n")
 	sb.WriteString("https://www.theethnictouch.com\n")
 	return sb.String()
+}
+
+func (s *emailService) SendShoppingAlert(to, subject, body, target, id string) error {
+	if s.resendAPIKey() == "" {
+		return fmt.Errorf("Resend must be configured for shopping alerts")
+	}
+	return s.sendEmail(to, subject, `<p>`+html.EscapeString(body)+`</p><p><a href="`+html.EscapeString(target)+`">View on The Ethnic Touch</a></p>`, body+"\n"+target, "shopping-alert-"+id)
+}
+
+func formatLocalityPin(city, state, pin string) string {
+	var parts []string
+	if strings.TrimSpace(city) != "" {
+		parts = append(parts, strings.TrimSpace(city))
+	}
+	if strings.TrimSpace(state) != "" {
+		parts = append(parts, strings.TrimSpace(state))
+	}
+	loc := strings.Join(parts, ", ")
+	pin = strings.TrimSpace(pin)
+	if loc != "" && pin != "" {
+		return loc + " - " + pin
+	}
+	if pin != "" {
+		return pin
+	}
+	return loc
+}
+
+// SendAddressReminder notifies a customer who paid via express pincode-first checkout to complete their street address.
+func (s *emailService) SendAddressReminder(order *models.Order, reminderNum int) error {
+	if order == nil || strings.TrimSpace(order.CustomerEmail) == "" {
+		return fmt.Errorf("cannot send address reminder: missing order or customer email")
+	}
+	name := html.EscapeString(getCustomerDisplayName(order))
+	orderID := html.EscapeString(order.ID)
+	locality := html.EscapeString(formatLocalityPin(order.ShippingCity, order.ShippingState, order.ShippingZIPCode))
+	orderURL := fmt.Sprintf("https://www.theethnictouch.com/profile/orders/%s", url.PathEscape(order.ID))
+
+	subject := fmt.Sprintf("Action Needed: Complete your delivery address for Order #%s", order.ID)
+	intro := "Your payment is confirmed, and your pieces are waiting to be dispatched. Please add your house/flat number and street address so our courier partner can ship your order."
+	if reminderNum >= 2 {
+		subject = fmt.Sprintf("Final Reminder: Add delivery address for Order #%s", order.ID)
+		intro = "We’re still holding your confirmed order safely. Please add your street address now so we can hand it over for delivery."
+	}
+
+	var itemsListHTML strings.Builder
+	for _, it := range order.Items {
+		itemsListHTML.WriteString(fmt.Sprintf(`<li style="margin:4px 0;">%s (Qty %d)</li>`, html.EscapeString(it.ProductName), it.Quantity))
+	}
+
+	htmlBody := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px 12px;background-color:#F6F3EE;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1E1A17;">
+  <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #EAE2D9;border-radius:12px;">
+    <tr>
+      <td style="padding:28px 24px;text-align:center;border-bottom:1px solid #EFE8E0;">
+        %s
+        <h1 style="margin:8px 0 4px;font-size:21px;color:#1E1A17;">Complete Your Delivery Address</h1>
+        <p style="margin:0;font-size:13px;color:#6B635B;">Order #%s</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;">
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Hi %s,</p>
+        <p style="margin:0 0 18px;font-size:14.5px;line-height:1.6;color:#3E3934;">%s</p>
+        <div style="background:#FFF8EB;border:1px solid #F0CFA0;border-radius:8px;padding:14px 16px;margin-bottom:20px;font-size:13.5px;color:#5A3E28;">
+          <strong>Locked Delivery Area:</strong> %s
+        </div>
+        <div style="text-align:center;margin:22px 0;">
+          <a href="%s" style="display:inline-block;background-color:#8C5835;color:#FFFFFF;padding:12px 26px;border-radius:999px;font-size:14px;font-weight:700;text-decoration:none;">
+            Complete Delivery Address &rarr;
+          </a>
+        </div>
+        <div style="font-size:13px;color:#5C554E;">
+          <strong>Items in this order:</strong>
+          <ul style="padding-left:18px;margin:6px 0 0;">%s</ul>
+        </div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`, footerBrandLogoHTML, orderID, name, html.EscapeString(intro), locality, orderURL, itemsListHTML.String())
+
+	textBody := fmt.Sprintf("Hi %s,\n\n%s\n\nOrder #%s\nLocked Delivery Area: %s\n\nComplete your address: %s\n",
+		sanitizeEmailText(getCustomerDisplayName(order)),
+		intro,
+		sanitizeEmailText(order.ID),
+		sanitizeEmailText(formatLocalityPin(order.ShippingCity, order.ShippingState, order.ShippingZIPCode)),
+		orderURL,
+	)
+
+	key := fmt.Sprintf("order-address-reminder/%s/%d", order.ID, reminderNum)
+	return s.sendEmail(order.CustomerEmail, subject, htmlBody, textBody, key)
+}
+
+func (s *emailService) SendPreorderReady(order *models.Order) error {
+	var pickup models.PreorderPickupConfig
+	if order.PickupLocationSnapshot != "" {
+		_ = json.Unmarshal([]byte(order.PickupLocationSnapshot), &pickup)
+	}
+	orderURL := "https://www.theethnictouch.com/profile/orders/" + url.PathEscape(order.ID)
+	subject := "Your The Ethnic Touch preorder is ready for pickup"
+	body := "Order #" + order.ID + " is ready for store pickup."
+	if address := strings.TrimSpace(pickup.LocationName + " " + pickup.Address); address != "" {
+		body += "\nPickup location: " + address
+	}
+	if pickup.Availability != "" {
+		body += "\nPickup hours: " + pickup.Availability
+	}
+	return s.sendEmail(order.CustomerEmail, subject,
+		"<p>"+strings.ReplaceAll(html.EscapeString(body), "\n", "<br>")+"</p><p><a href=\""+html.EscapeString(orderURL)+"\">View your order</a></p>",
+		body+"\n"+orderURL, "preorder-ready/"+order.ID)
 }
