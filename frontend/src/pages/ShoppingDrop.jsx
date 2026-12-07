@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import ShoppingAlert from '../components/ShoppingAlert';
 import ImageWithSkeleton from '../components/ImageWithSkeleton';
+import ProductSkeletonGrid from '../components/ProductSkeletonGrid';
+import { DropPageSkeleton } from '../components/LoadingSkeletons';
 import { API_BASE_URL } from '../data/config';
 import { saleProduct, useSale } from '../context/SaleContext';
 import { createProductSlug } from '../utils/slugHelper';
@@ -83,7 +85,7 @@ export default function ShoppingDrop({ authUser }) {
             <ArrowLeft size={16} aria-hidden="true" /> Back to Shop
         </Link>
         {(error || productError) && <p role="alert">{error || productError}</p>}
-        {!drop && !error && <p role="status">Loading drop…</p>}
+        {!drop && !error && <DropPageSkeleton />}
         {drop && <>
             <h1>{drop.title}</h1>
             {remaining > 0 && <>
@@ -92,7 +94,12 @@ export default function ShoppingDrop({ authUser }) {
                 <ShoppingAlert key={drop.slug} authUser={authUser} drop={drop.slug} />
             </>}
             {ended && <p>This drop has ended. <Link to="/shop">Explore the current collection.</Link></p>}
-            {isLive && !error && !productError && (!available ? <p role="status">Loading styles…</p> : available.length === 0 ? <p>No styles from this drop are currently available.</p> :
+            {isLive && !error && !productError && (!available ? (
+                <div role="status" aria-label="Loading styles">
+                    <span className="sr-only">Loading styles…</span>
+                    <ProductSkeletonGrid count={4} />
+                </div>
+            ) : available.length === 0 ? <p>No styles from this drop are currently available.</p> :
                 <div className="shopping-edit__grid">{available.map(raw => {
                     const product = saleProduct(raw, sale);
                     return <Link key={product.id} to={`/product/${encodeURIComponent(product.id)}/${createProductSlug(product.name)}`}>

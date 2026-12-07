@@ -58,3 +58,60 @@ test('admin inventory treats catalog values as text and keeps row actions workin
   await row.getByRole('button', { name: 'Edit' }).click();
   await expect(page.locator('#productModal')).toBeVisible();
 });
+
+test('admin confirms hyderabad_instant delivery timestamp via backend endpoint', async ({ page, baseURL }) => {
+  let instantOrder = {
+    id: 'ORD_INSTANT_1',
+    customerEmail: 'patron@example.invalid',
+    totalAmount: 999,
+    status: 'dispatched_instant',
+    checkoutType: 'hyderabad_instant',
+    shippingPhone: '9876543210',
+    shippingZipCode: '500032',
+    createdAt: '2026-12-05T09:00:00Z',
+    items: [],
+  };
+  let confirmedPayload = null;
+
+  await page.addInitScript(() => {
+    const user = { email: 'staff@example.invalid', getIdToken: async () => 'local-admin-token' };
+    window.firebase = {
+      initializeApp() {},
+      auth: () => ({ onAuthStateChanged: listener => queueMicrotask(() => listener(user)) }),
+    };
+  });
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return url.origin === new URL(baseURL).origin ? route.continue() : route.abort();
+  });
+  await page.route('**/api/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === '/api/admin/me') {
+      return route.fulfill({ json: { role: 'admin', email: 'staff@example.invalid' } });
+    }
+    if (path === '/api/admin/orders' && req.method() === 'GET') {
+      return route.fulfill({ status: 200, headers: { 'X-Total-Count': '1' }, json: [instantOrder] });
+    }
+    if (path === '/api/admin/orders/ORD_INSTANT_1/instant-delivery' && req.method() === 'POST') {
+      confirmedPayload = req.postDataJSON();
+      instantOrder = { ...instantOrder, status: 'delivered', deliveredAt: confirmedPayload.deliveredAt };
+      return route.fulfill({ status: 204, body: '' });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto('/admin/index.html');
+  await page.locator('nav li[data-tab="orders"]').click();
+  const orderRow = page.getByRole('row').filter({ hasText: 'ORD_INSTANT_1' });
+  await expect(orderRow).toBeVisible();
+  await orderRow.getByRole('button', { name: 'Confirm instant delivery' }).click();
+
+  const promptModal = page.locator('#adminCustomPromptModal');
+  await expect(promptModal).toBeVisible();
+  await promptModal.locator('#adminPromptInput').fill('2026-12-06T11:30');
+  await promptModal.locator('#adminPromptOkBtn').click();
+
+  await expect.poll(() => confirmedPayload?.deliveredAt).toBeTruthy();
+  await expect(orderRow.getByText(/Delivered:/)).toBeVisible();
+});

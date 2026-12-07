@@ -16,22 +16,30 @@ import { createProductSlug } from '../utils/slugHelper';
 const ORDER_STATUS_LABELS = {
     PENDING_PAYMENT: 'Payment Pending',
     PAID: 'Confirmed & Paid',
+    PAYMENT_REVIEW: 'Payment Under Review',
     PROCESSING: 'Preparing Order',
+    DISPATCHING: 'Preparing Shipment',
+    DISPATCH_REVIEW: 'Checking Shipment',
+    DISPATCHED_INSTANT: 'Dispatched (Instant)',
     SHIPPED: 'Shipped',
     OUT_FOR_DELIVERY: 'Out for Delivery',
     DELIVERED: 'Delivered',
     READY_FOR_PICKUP: 'Ready for Pickup',
+    PICKED_UP: 'Collected',
     COLLECTED: 'Collected',
     CANCELLED: 'Cancelled',
+    REFUNDED: 'Refunded',
+    RETURN_IN_PROGRESS: 'Return in Progress',
+    RETURNED: 'Returned',
 };
 
 function getOrderStatusDisplay(order) {
     const raw = (order.trackingStatus || order.status || '').toUpperCase();
     const label = ORDER_STATUS_LABELS[raw] || (raw ? raw.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) : 'Order Placed');
-    if (['READY_FOR_PICKUP', 'COLLECTED', 'DELIVERED', 'PAID'].includes(raw)) {
+    if (['READY_FOR_PICKUP', 'PICKED_UP', 'COLLECTED', 'DELIVERED', 'PAID'].includes(raw)) {
         return { label, tone: 'success' };
     }
-    if (raw === 'PENDING_PAYMENT') {
+    if (['PENDING_PAYMENT', 'PAYMENT_REVIEW', 'DISPATCH_REVIEW'].includes(raw)) {
         return { label, tone: 'warning' };
     }
     if (raw === 'CANCELLED') {
@@ -491,7 +499,8 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
 
     if (loading) {
         return (
-            <div style={{ maxWidth: '1100px', margin: '2.5rem auto 3rem', padding: '0 1.25rem', minHeight: '75vh' }}>
+            <div role="status" aria-label="Loading profile" style={{ maxWidth: '1100px', margin: '2.5rem auto 3rem', padding: '0 1.25rem', minHeight: '75vh' }}>
+                <span className="sr-only">Loading your profile…</span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                     <div className="skeleton-box" style={{ height: '42px', width: '220px', borderRadius: '8px' }} />
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem' }}>
@@ -1092,6 +1101,14 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                                 {new Date(order.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
                                                             </strong>
                                                         </div>
+                                                        {order.deliveredAt && (
+                                                            <div className="order-summary-meta__cell">
+                                                                <span className="order-history-meta-label">Delivered On</span>
+                                                                <strong className="order-summary-meta__date">
+                                                                    {new Date(order.deliveredAt).toLocaleDateString('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })}
+                                                                </strong>
+                                                            </div>
+                                                        )}
                                                         <div className="order-summary-meta__cell">
                                                             <span className="order-history-meta-label">Order Total</span>
                                                             <strong className="order-summary-meta__total">
@@ -1102,6 +1119,22 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                 </div>
 
                                                 <div className="order-history-card__actions">
+                                                    {(() => {
+                                                        const statusLower = String(order.status || '').toLowerCase();
+                                                        const hasCarrierWaybill = order.trackingNumber &&
+                                                            !['', 'Pending checkout / paid dispatch', 'STORE-PICKUP'].includes(String(order.trackingNumber).trim());
+                                                        const preDispatch = ['pending', 'pending_payment', 'paid', 'awaiting_pickup', 'ready_for_pickup', 'preorder_production', 'preorder_quality_check'].includes(statusLower) && !hasCarrierWaybill;
+                                                        if (!preDispatch) return null;
+                                                        return (
+                                                            <Link
+                                                                className="order-history-detail-link order-history-detail-link--subtle"
+                                                                to={`/profile/orders/${encodeURIComponent(order.id)}#after-sales`}
+                                                                aria-label={`Cancel or manage order ${order.id}`}
+                                                            >
+                                                                <span>Cancel order</span>
+                                                            </Link>
+                                                        );
+                                                    })()}
                                                     <Link
                                                         className="order-history-detail-link"
                                                         to={`/profile/orders/${encodeURIComponent(order.id)}`}

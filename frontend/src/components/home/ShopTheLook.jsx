@@ -1,62 +1,25 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, ArrowRight, Sparkles, X, ShoppingBag } from 'lucide-react';
 import { getOptimizedImageUrl } from '../../utils/imageHelper';
 
 const ShopTheLook = ({ lookbookConfig, productsGlobal = [] }) => {
-    // 1. Resolve curated products from real backend database
-    const p1 = (productsGlobal || []).find(p => p.id === 'p_Mu_31700') || (productsGlobal || [])[0];
-    const p2 = (productsGlobal || []).find(p => p.id === 'p_Pi_88000') || (productsGlobal || [])[1];
-
     const tag = lookbookConfig?.tag || 'How To Wear It';
     const title = lookbookConfig?.title || 'Office & Casual Cotton Looks';
     const desc = lookbookConfig?.desc || 'Bright, comfortable kurtis made from breathable cotton that keep you feeling fresh throughout busy days.';
 
-    // 2. Build curated looks where each kurti has its OWN authentic model photo & pinpoint
-    const curatedLooks = useMemo(() => {
-        return [
-            {
-                id: 1,
-                top: '55%',
-                left: '51%',
-                name: p1 ? p1.name : 'Mustard Yellow Mandala Print Short Kurti',
-                price: p1 ? p1.price : 449,
-                image: getOptimizedImageUrl(p1?.imageUrl || '/images/login_art.png'),
-                category: p1?.category || 'Short Kurti',
-                fabric: p1?.fabric || 'Pure Cotton',
-                productId: p1 ? p1.id : 'p_Mu_31700',
-                link: p1 ? `/product/${p1.id}/kurti` : '/product/p_Mu_31700/kurti'
-            },
-            {
-                id: 2,
-                top: '60%',
-                left: '51%',
-                name: p2 ? p2.name : 'Pink Paisley Printed Straight Kurti',
-                price: p2 ? p2.price : 549,
-                image: getOptimizedImageUrl(p2?.imageUrl || '/images/kurthi_peach.png'),
-                category: p2?.category || 'Straight Cut',
-                fabric: p2?.fabric || 'Pure Cotton',
-                productId: p2 ? p2.id : 'p_Pi_88000',
-                link: p2 ? `/product/${p2.id}/kurti` : '/product/p_Pi_88000/kurti'
-            }
-        ];
-    }, [productsGlobal, p1, p2]);
-
-    const [activeLook, setActiveLook] = useState(curatedLooks[0]);
+    const candidates = productsGlobal.filter(product => product.id && product.imageUrl);
+    const selected = (lookbookConfig?.hotspots || []).map(spot =>
+        candidates.find(product => String(product.id) === String(spot.product_id ?? spot.productId))
+    ).filter(Boolean);
+    const curatedLooks = [...new Set([...selected, ...candidates])].slice(0, 2).map(product => ({
+        ...product, image: getOptimizedImageUrl(product.imageUrl),
+        link: `/product/${encodeURIComponent(product.id)}/kurti`
+    }));
+    const [activeId, setActiveId] = useState(null);
     const [showPopover, setShowPopover] = useState(true);
-
-    // Keep activeLook in sync when curatedLooks recalculates
-    useEffect(() => {
-        if (curatedLooks && curatedLooks.length > 0) {
-            setActiveLook(prev => {
-                if (!prev) return curatedLooks[0];
-                const found = curatedLooks.find(l => l.id === prev.id);
-                return found || curatedLooks[0];
-            });
-        }
-    }, [curatedLooks]);
-
-    const currentCoverImage = getOptimizedImageUrl(activeLook?.image || '/images/login_art.png');
+    const activeLook = curatedLooks.find(item => item.id === activeId) || curatedLooks[0];
+    if (!activeLook) return null;
 
     return (
         <section className="lookbook-section" id="shop-the-look-section" aria-label="Curated Lookbook">
@@ -64,7 +27,7 @@ const ShopTheLook = ({ lookbookConfig, productsGlobal = [] }) => {
                 {/* Left: Editorial Photo for Current Look with its exact Hotspot Pin */}
                 <div className="lookbook-photo-wrap">
                     <img 
-                        src={currentCoverImage} 
+                        src={activeLook.image} 
                         alt={`Editorial Lookbook - ${activeLook?.name || title}`} 
                         className="lookbook-cover-img"
                         loading="lazy" 
@@ -75,7 +38,7 @@ const ShopTheLook = ({ lookbookConfig, productsGlobal = [] }) => {
                     {activeLook && (
                         <button
                             className="hotspot-pin active"
-                            style={{ top: activeLook.top, left: activeLook.left }}
+                            style={{ top: '55%', left: '51%' }}
                             onClick={() => setShowPopover(prev => !prev)}
                             aria-label={`View ${activeLook.name}`}
                         >
@@ -96,7 +59,7 @@ const ShopTheLook = ({ lookbookConfig, productsGlobal = [] }) => {
                                     <h4 title={activeLook.name}>{activeLook.name}</h4>
                                     <div className="popover-price">₹{Number(activeLook.price).toLocaleString('en-IN')}</div>
                                     <span className="popover-meta">
-                                        {activeLook.fabric} &bull; {activeLook.category}
+                                        {[activeLook.fabric, activeLook.category].filter(Boolean).join(' · ')}
                                     </span>
                                 </div>
                             </div>
@@ -137,7 +100,7 @@ const ShopTheLook = ({ lookbookConfig, productsGlobal = [] }) => {
                                     key={item.id} 
                                     className={`lookbook-item-row ${isCurrent ? 'active' : ''}`}
                                     onClick={() => {
-                                        setActiveLook(item);
+                                        setActiveId(item.id);
                                         setShowPopover(true);
                                     }}
                                     tabIndex={0}
@@ -147,7 +110,7 @@ const ShopTheLook = ({ lookbookConfig, productsGlobal = [] }) => {
                                     <img src={item.image} alt={item.name} />
                                     <div className="lookbook-item-meta">
                                         <h5>{item.name}</h5>
-                                        <span>{item.fabric} &bull; {item.category}</span>
+                                        <span>{[item.fabric, item.category].filter(Boolean).join(' · ')}</span>
                                     </div>
                                     <div className="lookbook-item-price-col">
                                         <div className="lookbook-item-price">₹{Number(item.price).toLocaleString('en-IN')}</div>

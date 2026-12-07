@@ -71,6 +71,72 @@ func TestOrderSafeguardsPostgres(t *testing.T) {
 	addOrder("review", "payment_review", "buyer")
 	addOrder("refund", "refunded", "buyer")
 	addOrder("offline", "pending_payment", "")
+	t.Run("instant delivery and historical policy migration", func(t *testing.T) {
+		const id = "instant-history"
+		addOrder(id, "dispatched_instant", "instant-customer")
+		t.Cleanup(func() { exec("DELETE FROM orders WHERE id=$1", id) })
+		delivered := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+		exec("UPDATE orders SET checkout_type='hyderabad_instant', created_at=$2 WHERE id=$1", id, delivered.Add(-time.Hour).Format(time.RFC3339Nano))
+		for i := 0; i < 2; i++ {
+			if err := repo.ConfirmInstantDelivery(ctx, id, "operator", delivered); err != nil {
+				t.Fatal(err)
+			}
+		}
+		count("SELECT count(*) FROM orders WHERE id='instant-history' AND delivery_confirmed_by='operator' AND delivery_time_source='staff'", 1)
+		exec("UPDATE orders SET status='shipped', tracking_number='instant-awb', delivered_at=NULL, delivery_time_source=NULL WHERE id=$1", id)
+		if err := repo.ApplyCarrierTrackingUpdate(id, "delivered", "instant-awb", delivered.Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+		count("SELECT count(*) FROM order_tracking_events WHERE order_id='instant-history' AND status='delivered'", 1)
+		// Recreate an order from before policy snapshots and delivery timestamp tracking.
+		exec("ALTER TABLE orders ALTER COLUMN after_sales_policy DROP NOT NULL")
+		exec("UPDATE orders SET after_sales_policy=NULL,delivered_at=NULL,delivery_time_source=NULL WHERE id=$1", id)
+		for _, launch := range []time.Time{delivered.Add(-24 * time.Hour), delivered.Add(24 * time.Hour)} {
+			t.Setenv("AFTER_SALES_POLICY_EFFECTIVE_AT", launch.Format(time.RFC3339))
+			if err := runMigrations(db); err != nil {
+				t.Fatal(err)
+			}
+			order, err := repo.GetOrder(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if order.DeliveredAt == nil || !order.DeliveredAt.Equal(delivered) || order.DeliveryTimeConflict || order.AfterSalesPolicy != models.AfterSalesPolicyVersion {
+				t.Fatalf("incorrect historical delivery or policy: %+v", order)
+			}
+		}
+	})
+	t.Run("verified delivery evidence", func(t *testing.T) {
+		addOrder("delivery-evidence", "shipped", "buyer")
+		t.Cleanup(func() {
+			if _, err := db.Exec("DELETE FROM orders WHERE id = 'delivery-evidence'"); err != nil {
+				t.Error(err)
+			}
+		})
+		delivered := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
+		exec(`UPDATE orders SET checkout_type = 'delivery', tracking_number = 'awb', created_at = $1 WHERE id = 'delivery-evidence'`,
+			delivered.Add(-time.Hour).Format(time.RFC3339Nano))
+		event := models.ShipmentEvent{Status: "delivered", OccurredAt: delivered}
+		if err := repo.RecordShipmentEvent("delivery-evidence", "other-awb", event); !errors.Is(err, ErrInvalidShipmentTransition) {
+			t.Fatalf("accepted mismatched waybill: %v", err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := repo.RecordShipmentEvent("delivery-evidence", "awb", event); err != nil {
+				t.Fatal(err)
+			}
+		}
+		count("SELECT count(*) FROM order_tracking_events WHERE order_id = 'delivery-evidence'", 1)
+		event.OccurredAt = delivered.Add(24 * time.Hour)
+		if err := repo.RecordShipmentEvent("delivery-evidence", "awb", event); err != nil {
+			t.Fatal(err)
+		}
+		order, err := repo.GetOrder("delivery-evidence")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if order.DeliveredAt == nil || !order.DeliveredAt.Equal(delivered) || !order.DeliveryTimeConflict {
+			t.Fatalf("expected original delivery fact and date conflict: %+v", order)
+		}
+	})
 	exec("UPDATE orders SET fulfilment_type='PREORDER_STORE_PICKUP' WHERE id='refund'")
 	if err := repo.MarkPreorderPickupReady("refund"); !errors.Is(err, ErrInvalidPreorderStatus) {
 		t.Fatal("refunded pickup ready", err)

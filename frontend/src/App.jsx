@@ -27,7 +27,7 @@ import RateOrdersPage from './pages/RateOrdersPage';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import RefundPolicy from './pages/RefundPolicy';
 import ContactUs from './pages/ContactUs';
-import { fallbackProducts, API_BASE_URL } from './data/config';
+import { API_BASE_URL } from './data/config';
 import apiClient from './utils/apiClient';
 
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -52,7 +52,8 @@ const AppRoutesContent = () => {
     const [catalog, setProducts] = useState([]);
     const sale = useStoreSale();
     const products = React.useMemo(() => catalog.map(product => saleProduct(product, sale)), [catalog, sale]);
-    const [loading, setLoading] = useState(true);
+    const [catalogStatus, setCatalogStatus] = useState('loading');
+    const [catalogAttempt, setCatalogAttempt] = useState(0);
     const [globalSearch, setGlobalSearch] = useState('');
     const [profileIncomplete, setProfileIncomplete] = useState(false);
     const [reviewBacklog, setReviewBacklog] = useState([]);
@@ -75,21 +76,34 @@ const AppRoutesContent = () => {
     const { showAlert, closeAlert } = useAlert();
 
     useEffect(() => {
-        apiClient.get('/api/products')
-            .then(data => {
-                if (Array.isArray(data)) {
-                    setProducts(data);
-                } else {
-                    setProducts(fallbackProducts);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        let active = true;
+        setCatalogStatus('loading');
+        async function loadCatalog() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/products?sortBy=newest`, { signal: controller.signal });
+                if (!response.ok) throw new Error('Catalog unavailable');
+                const data = await response.json();
+                const items = Array.isArray(data) ? data : data?.products;
+                if (!Array.isArray(items) && data !== null) throw new Error('Invalid catalog response');
+                if (active) {
+                    setProducts(items ?? []);
+                    setCatalogStatus('ready');
                 }
-                setLoading(false);
-            })
-            .catch(err => {
-                setProducts(fallbackProducts);
-                setProducts(fallbackProducts);
-                setLoading(false);
-            });
-    }, []);
+            } catch {
+                if (active) setCatalogStatus('error');
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+        loadCatalog();
+        return () => {
+            active = false;
+            clearTimeout(timeout);
+            controller.abort();
+        };
+    }, [catalogAttempt]);
 
     const refreshReviewBacklog = useCallback(() => {
         if (!authUser) {
@@ -202,6 +216,8 @@ const AppRoutesContent = () => {
                     element={
                         <Home 
                             productsGlobal={products}
+                            catalogStatus={catalogStatus}
+                            retryCatalog={() => setCatalogAttempt(n => n + 1)}
                             wishlist={wishlist}
                             toggleWishlist={toggleWishlist}
                             addToCart={addToCart}

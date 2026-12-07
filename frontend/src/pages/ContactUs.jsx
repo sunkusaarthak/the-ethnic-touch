@@ -1,11 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAlert } from '../context/AlertContext';
+import { useAuth } from '../context/AuthContext';
 import { User, Mail, Phone, Clipboard, CheckCircle, ChevronRight, Send } from 'lucide-react';
 import { formatError } from '../utils/errors';
 import useSEO from '../utils/useSEO';
 import './ContactUs.css';
 
 const ContactUs = () => {
+    const location = useLocation();
+    const { authUser } = useAuth();
     useSEO({
         title: "Contact Us & Hyderabad Store Location | The Ethnic Touch",
         description: "Visit our offline store near Khajaguda Lake in Hyderabad or reach out to customer care for orders, styling assistance, and inquiries.",
@@ -13,14 +17,52 @@ const ContactUs = () => {
     });
 
     const { showAlert } = useAlert();
-    const [formData, setFormData] = useState({
-        name: '',
-        email: '',
-        phone: '',
-        orderId: '',
-        message: ''
+    const [formData, setFormData] = useState(() => {
+        const params = new URLSearchParams(location.search);
+        const orderId = (params.get('orderId') || '').trim();
+        const topic = (params.get('topic') || '').trim().toLowerCase();
+        const topicMessage = topic === 'return' && orderId
+            ? `I would like to request a return or exchange for order ${orderId}.`
+            : topic === 'cancel' && orderId
+                ? `I would like to request a cancellation for order ${orderId}.`
+                : '';
+        return {
+            name: '',
+            email: '',
+            phone: '',
+            orderId,
+            message: topicMessage
+        };
     });
+    const [submittedReceipt, setSubmittedReceipt] = useState(null);
     const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        if (!authUser) return;
+        setFormData(prev => ({
+            ...prev,
+            name: prev.name || authUser.displayName || '',
+            email: prev.email || authUser.email || ''
+        }));
+    }, [authUser]);
+
+    useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const orderId = (params.get('orderId') || '').trim();
+        const topic = (params.get('topic') || '').trim().toLowerCase();
+        if (!orderId) return;
+        setFormData(prev => ({
+            ...prev,
+            orderId: prev.orderId || orderId,
+            message: prev.message || (
+                topic === 'return'
+                    ? `I would like to request a return or exchange for order ${orderId}.`
+                    : topic === 'cancel'
+                        ? `I would like to request a cancellation for order ${orderId}.`
+                        : prev.message
+            )
+        }));
+    }, [location.search]);
     
     // Animation states: 'idle' | 'launching' | 'flying' | 'delivered' | 'success'
     const [animState, setAnimState] = useState('idle');
@@ -92,6 +134,10 @@ const ContactUs = () => {
             setTimeout(() => {
                 setAnimState('delivered');
                 setTimeout(() => {
+                    setSubmittedReceipt({
+                        orderId: formData.orderId.trim(),
+                        recordedAt: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+                    });
                     setAnimState('success');
                     setFormData({ name: '', email: '', phone: '', orderId: '', message: '' });
                     setLoading(false);
@@ -187,12 +233,18 @@ const ContactUs = () => {
                     {/* Right Form Area (Animation Wrapper) */}
                     <div className="form-animation-wrapper">
                         {animState === 'success' ? (
-                            <div className="contact-form success-overlay fade-in">
+                            <div className="contact-form success-overlay fade-in" role="status">
                                 <CheckCircle size={64} color="#B27B50" style={{marginBottom: '1rem'}} />
                                 <h2 className="contact-title" style={{fontSize: '2.5rem'}}>Message Sent!</h2>
-                                <p className="contact-subtitle" style={{marginBottom: '2rem'}}>
+                                <p className="contact-subtitle" style={{marginBottom: '1.25rem'}}>
                                     Thank You!<br/>We've received your message and our team will get back to you soon.
                                 </p>
+                                {submittedReceipt && (
+                                    <p style={{ fontSize: '0.88rem', color: '#5C5854', marginBottom: '1.75rem' }}>
+                                        {submittedReceipt.orderId ? <>Order reference <strong>{submittedReceipt.orderId}</strong> · </> : null}
+                                        Recorded {submittedReceipt.recordedAt} IST
+                                    </p>
+                                )}
                                 <button onClick={() => setAnimState('idle')} className="btn-submit-mockup" style={{width: 'auto', display: 'inline-flex', padding: '1rem 2rem', margin: '0 auto'}}>
                                     Send Another Message <Send size={18} style={{marginLeft: '0.5rem'}} />
                                 </button>
@@ -201,41 +253,41 @@ const ContactUs = () => {
                             <>
                                 <form className={`contact-form ${animState !== 'idle' ? 'fade-out' : ''}`} onSubmit={handleSubmit}>
                                     <div className="form-group-mockup">
-                                        <label>Full Name *</label>
+                                        <label htmlFor="contact-name">Full Name *</label>
                                         <div className="input-wrapper">
                                             <User size={18} className="input-icon" />
-                                            <input type="text" name="name" required value={formData.name} onChange={handleChange} placeholder="Enter your full name" />
+                                            <input id="contact-name" type="text" name="name" required value={formData.name} onChange={handleChange} placeholder="Enter your full name" />
                                         </div>
                                     </div>
                                     
                                     <div className="form-group-mockup">
-                                        <label>Email Address *</label>
+                                        <label htmlFor="contact-email">Email Address *</label>
                                         <div className="input-wrapper">
                                             <Mail size={18} className="input-icon" />
-                                            <input type="email" name="email" required value={formData.email} onChange={handleChange} placeholder="Enter your email" />
+                                            <input id="contact-email" type="email" name="email" required value={formData.email} onChange={handleChange} placeholder="Enter your email" />
                                         </div>
                                     </div>
 
                                     <div className="form-group-mockup">
-                                        <label>Phone Number</label>
+                                        <label htmlFor="contact-phone">Phone Number</label>
                                         <div className="input-wrapper">
                                             <Phone size={18} className="input-icon" />
-                                            <input type="tel" name="phone" value={formData.phone} onChange={handleChange} placeholder="Enter your phone number" />
+                                            <input id="contact-phone" type="tel" name="phone" value={formData.phone} onChange={handleChange} placeholder="Enter your phone number" />
                                         </div>
                                     </div>
 
                                     <div className="form-group-mockup">
-                                        <label>Order ID (Optional)</label>
+                                        <label htmlFor="contact-order-id">Order ID (Optional)</label>
                                         <div className="input-wrapper">
                                             <Clipboard size={18} className="input-icon" />
-                                            <input type="text" name="orderId" value={formData.orderId} onChange={handleChange} placeholder="For cancellation requests" />
+                                            <input id="contact-order-id" type="text" name="orderId" value={formData.orderId} onChange={handleChange} placeholder="For returns, exchanges, or cancellations" />
                                         </div>
                                     </div>
 
                                     <div className="form-group-mockup">
-                                        <label>Message *</label>
+                                        <label htmlFor="contact-message">Message *</label>
                                         <div className="input-wrapper">
-                                            <textarea name="message" required rows="5" value={formData.message} onChange={handleChange} placeholder="How can we help you?" style={{ resize: 'none' }}></textarea>
+                                            <textarea id="contact-message" name="message" required rows="5" value={formData.message} onChange={handleChange} placeholder="How can we help you?" style={{ resize: 'none' }}></textarea>
                                             <div className="textarea-icon">
                                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M0 10L10 0v2L2 12H0v-2z"/></svg>
                                             </div>

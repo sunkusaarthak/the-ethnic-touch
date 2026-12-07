@@ -1,45 +1,9 @@
 import React from 'react';
 import { Star, CheckCircle2 } from 'lucide-react';
 
-const defaultReviews = [
-    {
-        id: 1,
-        author: "Ananya R.",
-        location: "Hyderabad",
-        initials: "AR",
-        productWorn: "Mustard Yellow Mandala Print Kurti",
-        rating: 5,
-        quote: "Visited their store near Khajaguda Lake and bought 2 cotton kurtis. The fabric is so soft and comfortable in the Hyderabad heat. Great prices too!"
-    },
-    {
-        id: 2,
-        author: "Sneha K.",
-        location: "Hyderabad",
-        initials: "SK",
-        productWorn: "Pink Paisley Straight Kurti",
-        rating: 5,
-        quote: "Ordered online and received in 3 days. The pink paisley print looks even prettier in person. Perfect for office wear."
-    },
-    {
-        id: 3,
-        author: "Pooja M.",
-        location: "Vizag",
-        initials: "PM",
-        productWorn: "Olive Green Floral Short Kurti",
-        rating: 5,
-        quote: "Finally found affordable pure cotton kurtis under ₹550 that don't shrink or fade after washing. Highly recommended!"
-    }
-];
-
 const PatronReviews = ({ reviews: backendReviews }) => {
-    const rawReviews = (backendReviews && backendReviews.length > 0) ? backendReviews : defaultReviews;
-    const reviews = rawReviews.map(item => {
-        let loc = item.location;
-        if (item.author === 'Sneha K.' || item.id === 2) loc = 'Hyderabad';
-        if (item.author === 'Pooja M.' || item.id === 3) loc = 'Vizag';
-        if (item.author === 'Ananya R.' || item.id === 1) loc = 'Hyderabad';
-        return { ...item, location: loc };
-    });
+    const reviews = backendReviews || [];
+    if (!reviews.length) return null;
 
     return (
         <section className="testimonials-section" aria-label="Customer Reviews">

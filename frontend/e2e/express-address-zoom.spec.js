@@ -93,6 +93,7 @@ function setupExpressApi(page, baseURL, { hasSavedAddress = false, initialOrders
             if (path === '/api/checkout/shipping-timeline') {
                 return route.fulfill({ json: { message: 'Order within 2 hrs for shipping today' } });
             }
+            if (path === '/api/orders/verify') return route.fulfill({ json: { status: 'paid' } });
             if (path === '/api/orders' && req.method() === 'POST') {
                 const body = req.postDataJSON();
                 createPayloads.push(body);
@@ -111,12 +112,15 @@ function setupExpressApi(page, baseURL, { hasSavedAddress = false, initialOrders
                     items: [{ productId: 'p-kurti-1', productName: product.name, imageUrl: product.imageUrl, size: 'M', quantity: 1, priceAtQty: 899 }],
                 };
                 orders = [created];
-                return route.fulfill({ json: { orderId: created.id, amount: 958, status: 'pending', paymentMethod: 'online', checkoutUrl: '/checkout-success?orderId=ORD_EXP_1' } });
+                return route.fulfill({ json: { orderId: created.id, amount: 958, status: 'pending', paymentMethod: 'online', checkoutUrl: 'razorpay', razorpayKey: 'fixture', razorpayOrderId: 'order_fixture' } });
             }
             if (path === '/api/orders' && req.method() === 'GET') {
                 const oid = url.searchParams.get('orderId');
                 const found = orders.find(o => o.id === oid);
                 return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: 'Not found' } });
+            }
+            if (path.endsWith('/after-sales') && req.method() === 'GET') {
+                return route.fulfill({ json: { policyVersion: 'after-sales-v1', cancellationEligibility: 'eligible', availableActions: [], returnContact: 'awaiting_fulfillment' } });
             }
             if (path === '/api/orders/ORD_EXP_1/address' && req.method() === 'PATCH') {
                 const body = req.postDataJSON();
@@ -133,6 +137,15 @@ function setupExpressApi(page, baseURL, { hasSavedAddress = false, initialOrders
 
 test('express pincode-first checkout quotes delivery without street and collects address post-payment', async ({ page, baseURL }) => {
     const state = await setupExpressApi(page, baseURL);
+    await page.addInitScript(() => {
+        window.Razorpay = class {
+            constructor(options) { this.options = options; }
+            on() {}
+            open() {
+                this.options.handler({ razorpay_order_id: 'order_fixture', razorpay_payment_id: 'pay_fixture', razorpay_signature: 'fixture' });
+            }
+        };
+    });
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await page.goto('/cart');
@@ -150,8 +163,8 @@ test('express pincode-first checkout quotes delivery without street and collects
     expect(state.createPayloads[0].shippingAddress).toBe('');
     expect(state.createPayloads[0].shippingZipCode).toBe('500081');
 
-    // Now test CheckoutSuccess post-payment address completion
-    await page.goto('/checkout-success?orderId=ORD_EXP_1');
+    await expect(page).toHaveURL(/\/checkout-success\?orderId=ORD_EXP_1$/);
+    await page.reload();
     await expect(page.getByRole('heading', { name: 'Payment Confirmed — Add Your Delivery Address' })).toBeVisible();
     await expect(page.getByText('Verified Pincode: 500081')).toBeVisible();
     await page.getByLabel('Flat / House No., Building & Street *').fill('Flat 4B, Lotus Towers');
@@ -166,6 +179,29 @@ test('express pincode-first checkout quotes delivery without street and collects
         shippingState: 'Telangana',
         saveToProfile: true,
     });
+});
+
+test('returning to a submitted checkout with an empty cart recovers that order', async ({ page, baseURL }) => {
+    const state = await setupExpressApi(page, baseURL);
+    await page.addInitScript(() => {
+        window.Razorpay = class {
+            on() {}
+            open() {
+                localStorage.removeItem('tet_cart_active');
+                localStorage.removeItem('tet_guest_cart');
+                window.location.reload();
+            }
+        };
+    });
+    await page.goto('/cart');
+    await page.getByRole('button', { name: /Proceed to Checkout/i }).or(page.getByRole('link', { name: /Proceed to Checkout/i })).first().click();
+    await page.getByLabel('6-Digit Delivery Pincode *').fill('500081');
+    await expect(page.getByText('Delivers to Hyderabad, Telangana · Shipping ₹59')).toBeVisible();
+    await page.route('**/api/cart', route => route.fulfill({ json: [] }));
+    await page.getByRole('button', { name: 'Secure Checkout & Prepay' }).click();
+    await expect(page).toHaveURL(/\/checkout-success\?orderId=ORD_EXP_1$/);
+    await expect(page.getByRole('heading', { name: 'Payment Confirmed — Add Your Delivery Address' })).toBeVisible();
+    expect(state.createPayloads).toHaveLength(1);
 });
 
 test('orders list and order details show thumbnails, product links, missing address prompt, and coupons', async ({ page, baseURL }) => {
@@ -208,6 +244,140 @@ test('orders list and order details show thumbnails, product links, missing addr
     await page.getByRole('button', { name: 'Save & Confirm Delivery Address' }).click();
     await expect(page.getByText('Action Required: Add your street address to ship')).toHaveCount(0);
     await expect(page.getByText('Plot 18, Banjara Hills')).toBeVisible();
+});
+
+test('shows shimmer placeholder skeletons while loading CheckoutSuccess and OrderDetails', async ({ page, baseURL }) => {
+    const order = {
+        id: 'ORD_SKEL_1',
+        status: 'paid',
+        checkoutType: 'delivery',
+        shippingName: 'Meera Nair',
+        shippingPhone: '9876543210',
+        shippingAddress: '12 Road, Hyderabad',
+        shippingCity: 'Hyderabad',
+        shippingState: 'Telangana',
+        shippingZipCode: '500032',
+        totalAmount: 899,
+        createdAt: new Date().toISOString(),
+        items: [{ productId: 'p-kurti-1', productName: 'Jaipuri Floral Straight Kurti', imageUrl: '/images/kurthi_peach.png', size: 'M', quantity: 1, priceAtQty: 899 }],
+    };
+    await setupExpressApi(page, baseURL, { initialOrders: [order] });
+
+    let releaseOrder;
+    await page.route('**/api/orders*', async route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (req.method() === 'GET' && url.searchParams.get('orderId') === 'ORD_SKEL_1') {
+            await new Promise(resolve => { releaseOrder = resolve; });
+            return route.fulfill({ json: order });
+        }
+        return route.fallback();
+    });
+
+    await page.goto('/checkout-success?orderId=ORD_SKEL_1');
+    const confirmSkeleton = page.getByRole('status', { name: 'Loading order details' });
+    await expect(confirmSkeleton).toBeVisible();
+    await expect(confirmSkeleton.locator('.skeleton-box').first()).toBeVisible();
+    releaseOrder();
+    await expect(page.getByText('#ORD_SKEL_1')).toBeVisible();
+
+    releaseOrder = null;
+    await page.goto('/profile/orders/ORD_SKEL_1');
+    const detailSkeleton = page.getByRole('status', { name: 'Loading order details' });
+    await expect(detailSkeleton).toBeVisible();
+    await expect(detailSkeleton.locator('.skeleton-box').first()).toBeVisible();
+    releaseOrder();
+    await expect(page.getByRole('heading', { name: 'Items ordered' })).toBeVisible();
+});
+
+test('after-sales eligibility shows Friday IST deadline, booking review, unverified delivery contact, and unpaid cancellation modal', async ({ page, baseURL }) => {
+    let order = {
+        id: 'ORD_AFTER_1',
+        status: 'delivered',
+        checkoutType: 'delivery',
+        shippingName: 'Meera Nair',
+        shippingPhone: '9876543210',
+        shippingAddress: '12 Road, Hyderabad',
+        shippingCity: 'Hyderabad',
+        shippingState: 'Telangana',
+        shippingZipCode: '500032',
+        totalAmount: 899,
+        deliveredAt: '2026-12-27T19:30:00Z',
+        createdAt: '2026-12-25T10:00:00Z',
+        items: [{ productId: 'p-kurti-1', productName: 'Jaipuri Floral Straight Kurti', imageUrl: '/images/kurthi_peach.png', size: 'M', quantity: 1, priceAtQty: 899 }],
+    };
+    let eligibility = {
+        policyVersion: 'after-sales-v1',
+        cancellationEligibility: 'closed',
+        availableActions: [],
+        returnContact: 'window_open',
+        contactBefore: '2027-01-02T00:00:00+05:30',
+    };
+    let cancelCalled = false;
+
+    await setupExpressApi(page, baseURL, { initialOrders: [order] });
+    await page.route(url => url.pathname === '/api/profile/orders' || url.pathname === '/api/orders' || url.pathname.startsWith(`/api/orders/${order.id}`), async route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.pathname === '/api/profile/orders' && req.method() === 'GET') {
+            return route.fulfill({ json: [order] });
+        }
+        if (url.pathname === `/api/orders/${order.id}/after-sales`) {
+            return route.fulfill({ json: eligibility });
+        }
+        if (url.pathname === `/api/orders/${order.id}/cancel` && req.method() === 'POST') {
+            cancelCalled = true;
+            order = { ...order, status: 'cancelled' };
+            eligibility = { ...eligibility, cancellationEligibility: 'cancelled', returnContact: 'closed' };
+            return route.fulfill({ json: { success: true } });
+        }
+        if (req.method() === 'GET' && url.searchParams.get('orderId') === order.id) {
+            return route.fulfill({ json: order });
+        }
+        return route.fallback();
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/profile/orders/${order.id}`);
+    await expect(page.getByRole('heading', { name: 'Cancellation & Returns' })).toBeVisible();
+    await expect(page.getByText(/Open until Friday, 1 January 2027 \(IST\)/)).toBeVisible();
+    await page.getByRole('link', { name: 'Request return or exchange' }).click();
+    await expect(page).toHaveURL(new RegExp(`/contact\\?orderId=${order.id}&topic=return`));
+    await expect(page.locator('input[name="orderId"]')).toHaveValue(order.id);
+    await expect(page.locator('textarea[name="message"]')).toHaveValue(new RegExp(order.id));
+
+    eligibility = { policyVersion: 'after-sales-v1', cancellationEligibility: 'booking_review', availableActions: [], returnContact: 'fulfillment_time_review' };
+    await page.goto(`/profile/orders/${order.id}`);
+    await expect(page.getByText('Checking shipment booking')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Refresh status' })).toBeVisible();
+    await expect(page.getByText('Delivery time being verified')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Contact store now' })).toHaveAttribute('href', `/contact?orderId=${order.id}&topic=return`);
+
+    // Paid pre-dispatch order also shows Cancel order button & confirmation summary modal
+    order = { ...order, status: 'paid', deliveredAt: undefined };
+    eligibility = { policyVersion: 'after-sales-v1', cancellationEligibility: 'eligible', availableActions: [], returnContact: 'awaiting_fulfillment' };
+    await page.goto('/profile?tab=orders');
+    await expect(page.getByRole('link', { name: `Cancel or manage order ${order.id}` })).toHaveAttribute('href', `/profile/orders/${order.id}#after-sales`);
+    await page.getByRole('link', { name: `Cancel or manage order ${order.id}` }).click();
+    await page.getByRole('button', { name: 'Cancel order' }).click();
+    const paidDialog = page.getByRole('dialog', { name: 'Confirm order cancellation' });
+    await expect(paidDialog).toBeVisible();
+    await expect(paidDialog.getByText(/₹899/).first()).toBeVisible();
+    await expect(paidDialog.getByText('Razorpay (original payment method)')).toBeVisible();
+    await expect(paidDialog.getByRole('link', { name: 'Request cancellation' })).toHaveAttribute('href', `/contact?orderId=${order.id}&topic=cancel`);
+    await paidDialog.getByRole('button', { name: 'Keep order' }).click();
+    await expect(paidDialog).toHaveCount(0);
+
+    order = { ...order, status: 'pending', deliveredAt: undefined };
+    eligibility = { policyVersion: 'after-sales-v1', cancellationEligibility: 'eligible', availableActions: [], returnContact: 'awaiting_fulfillment' };
+    await page.goto(`/profile/orders/${order.id}`);
+    await page.getByRole('button', { name: 'Cancel order' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Confirm order cancellation' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('No payment to refund').first()).toBeVisible();
+    await dialog.getByRole('button', { name: 'Confirm cancellation' }).click();
+    await expect.poll(() => cancelCalled).toBe(true);
+    await expect(page.getByText('Order cancelled')).toBeVisible();
 });
 
 test('product details caps masked coupons at 2 after quantity, Copy works, Back returns to product, hides when empty, and opens zoom', async ({ page, baseURL }) => {

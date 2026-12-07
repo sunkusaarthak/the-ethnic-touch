@@ -28,7 +28,8 @@ const MockPayment = ({ onPaymentSuccess }) => {
             if (res.ok) {
                 const data = await res.json();
                 if (onPaymentSuccess) onPaymentSuccess(data);
-                navigate('/checkout-success', { 
+                navigate('/checkout-success?orderId=' + encodeURIComponent(orderId), {
+                    replace: true, 
                     state: { 
                         orderId: orderId, 
                         gift: data.giftCode, 

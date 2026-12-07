@@ -196,6 +196,158 @@
     font-size: 0.84rem;
 }
 
+.order-after-sales-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.order-after-sales-block {
+    padding: 0.85rem 0.95rem;
+    border-radius: 12px;
+    background: #FAF6F0;
+    border: 1px solid #ECE2D7;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.order-after-sales-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.order-after-sales-label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #6E4221;
+}
+
+.order-after-sales-value {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.order-after-sales-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.5rem;
+}
+
+.order-details-page .btn,
+.order-cancel-dialog .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 0.55rem 1.2rem;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    border-radius: 50px;
+}
+
+.order-details-page .btn:not(.btn-primary),
+.order-cancel-dialog .btn:not(.btn-primary) {
+    background: #FAF3ED;
+    border: 1px solid #E5D4C3;
+    color: #5A3E28;
+}
+
+.order-details-page .btn:not(.btn-primary):hover,
+.order-cancel-dialog .btn:not(.btn-primary):hover {
+    background: #F4E6D8;
+}
+
+.order-details-page .btn-primary,
+.order-cancel-dialog .btn-primary {
+    background: #8F5E36;
+    color: #FFFFFF;
+    box-shadow: 0 4px 12px rgba(143, 94, 54, 0.22);
+}
+
+.order-details-page .btn-primary:hover,
+.order-cancel-dialog .btn-primary:hover {
+    background: #784D2B;
+}
+
+.order-after-sales-policy-link {
+    margin: 0.9rem 0 0;
+    font-size: 0.82rem;
+}
+
+.order-cancel-dialog {
+    width: min(100% - 2rem, 440px);
+    margin: auto;
+    padding: 1.5rem;
+    border: 1px solid #E9DBCD;
+    border-radius: var(--border-radius-lg);
+    background: #FFFFFF;
+    color: var(--color-text);
+    box-shadow: 0 24px 60px rgba(45, 42, 38, 0.22);
+}
+
+.order-cancel-dialog::backdrop {
+    background: rgba(30, 26, 22, 0.55);
+    backdrop-filter: blur(4px);
+}
+
+.order-cancel-dialog h3 {
+    font-family: var(--font-heading);
+    margin: 0 0 0.75rem;
+    font-size: 1.25rem;
+    color: var(--color-text);
+}
+
+.order-cancel-summary {
+    margin: 0 0 1rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    background: #FAF6F0;
+    border: 1px solid #ECE2D7;
+    display: grid;
+    gap: 0.45rem;
+}
+
+.order-cancel-summary div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.88rem;
+}
+
+.order-cancel-summary dt {
+    color: #5C5854;
+}
+
+.order-cancel-summary dd {
+    margin: 0;
+    font-weight: 600;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.order-cancel-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    margin-top: 1.15rem;
+}
+
+@media (max-width: 640px) {
+    .order-after-sales-actions .btn,
+    .order-cancel-dialog-actions .btn {
+        width: 100%;
+    }
+}
+
 .order-detail-buy-again {
     margin: 0.25rem 0 0;
     font-size: 0.8rem;

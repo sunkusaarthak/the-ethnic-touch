@@ -219,6 +219,11 @@ func runMigrations(db *sql.DB) error {
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number TEXT;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipped_at TEXT;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS after_sales_policy TEXT;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_confirmed_by TEXT;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_time_source TEXT;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_time_conflict BOOLEAN NOT NULL DEFAULT FALSE;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS unlocked_gift TEXT;`,
 		`ALTER TABLE gift_tiers ADD COLUMN IF NOT EXISTS name TEXT;`,
 		`ALTER TABLE gift_tiers ADD COLUMN IF NOT EXISTS threshold NUMERIC(10,2);`,
@@ -319,6 +324,15 @@ func runMigrations(db *sql.DB) error {
 			location TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (order_id, occurred_at, status)
 		);`,
+		`WITH history AS (
+     SELECT e.order_id, min(e.occurred_at) AS delivered,
+      count(DISTINCT (e.occurred_at AT TIME ZONE 'Asia/Kolkata')::date) > 1 OR max(e.occurred_at) > now() AS conflict
+     FROM order_tracking_events e JOIN orders o ON o.id=e.order_id
+     WHERE e.status='delivered' AND o.delivered_at IS NULL AND o.checkout_type IN ('delivery','hyderabad_instant')
+     AND COALESCE(o.tracking_number,'') <> '' GROUP BY e.order_id
+   )
+   UPDATE orders o SET delivered_at=h.delivered, delivery_time_source='delhivery_history',
+     delivery_time_conflict=h.conflict FROM history h WHERE o.id=h.order_id AND o.delivered_at IS NULL;`,
 		`UPDATE orders SET dispatch_error = 'Carrier booking rejected', tracking_number = NULL
 		 WHERE status = 'paid' AND tracking_number LIKE 'Carrier booking rejected%';`,
 		`CREATE TABLE IF NOT EXISTS preorder_pickup_audit (
@@ -359,49 +373,10 @@ func runMigrations(db *sql.DB) error {
 			return err
 		}
 	}
-	return nil
+	return snapshotHistoricalPolicies(db)
 }
 
 func seedData(db *sql.DB) error {
-	var count int
-	db.QueryRow("SELECT COUNT(*) FROM products").Scan(&count)
-	if count == 0 {
-		seedQuery := `
-		INSERT INTO products (id, name, description, price, image_url, stock, category) VALUES 
-		('1', 'Pastel Peach Anarkali', 'A delicate premium silk Kurthi in soft peach, featuring intricate silver zari work.', 10999, './images/kurthi_peach.png', 10, 'Anarkali'),
-		('2', 'Mint Breeze Straight Cut', 'Minimalist mint green kurthi perfect for a fresh, elegant everyday look.', 5499, './images/kurthi_mint.png', 15, 'Straight Cut'),
-		('3', 'Lavender Dream Tunic', 'Indo-western fusion tunic in soft lavender. Premium georgette fabric.', 8999, './images/kurthi_lavender.png', 8, 'Tunic');
-		`
-		db.Exec(seedQuery)
-
-		_, err := db.Exec(`
-		UPDATE products SET 
-			collection = 'Festive Glow', fabric = 'Silk', color = 'Peach', 
-			sleeve_type = 'Three Quarter', neck_type = 'Round', pattern = 'Embroidered', 
-			occasion = 'Festival', sku = 'TET-ANK-001', tags = 'anarkali,silk,festive,peach,zari,wedding', 
-			original_price = 14999.00, is_new_arrival = TRUE, is_best_seller = TRUE, is_featured = TRUE, 
-			created_at = '2026-07-01T00:00:00Z' 
-		WHERE id = '1';
-		UPDATE products SET 
-			collection = 'Summer Breeze', fabric = 'Cotton', color = 'Mint Green', 
-			sleeve_type = 'Half Sleeve', neck_type = 'V Neck', pattern = 'Solid', 
-			occasion = 'Daily Wear', sku = 'TET-STR-002', tags = 'straight,cotton,casual,mint,daily', 
-			original_price = 6999.00, is_new_arrival = TRUE, is_best_seller = FALSE, is_featured = FALSE, 
-			created_at = '2026-07-15T00:00:00Z' 
-		WHERE id = '2';
-		UPDATE products SET 
-			collection = 'Lavender Dream', fabric = 'Georgette', color = 'Lavender', 
-			sleeve_type = 'Sleeveless', neck_type = 'Round', pattern = 'Floral', 
-			occasion = 'Party', sku = 'TET-TUN-003', tags = 'tunic,georgette,party,print,lavender', 
-			original_price = 9999.00, is_new_arrival = FALSE, is_best_seller = TRUE, is_featured = TRUE, 
-			created_at = '2026-07-10T00:00:00Z' 
-		WHERE id = '3';
-		`)
-		if err != nil {
-			log.Println("Error updating seeded products advanced features:", err)
-		}
-	}
-
 	var couponCount int
 	db.QueryRow("SELECT COUNT(*) FROM coupons").Scan(&couponCount)
 	if couponCount == 0 {
@@ -423,24 +398,6 @@ func seedData(db *sql.DB) error {
 		('Gold Gift', 10000.00, 'coupon', 'fixed', 2000.00, 'GFT-GOLD-[RAND]', '');
 		`
 		db.Exec(seedTiers)
-	}
-
-	var imgCount int
-	db.QueryRow("SELECT COUNT(*) FROM product_images").Scan(&imgCount)
-	if imgCount == 0 {
-		seedImgQuery := `
-		INSERT INTO product_images (product_id, image_url) VALUES
-		('1', './images/kurthi_peach.png'),
-		('1', './images/kurthi_blue.png'),
-		('1', './images/kurthi_lavender.png'),
-		('2', './images/kurthi_mint.png'),
-		('2', './images/kurthi_blue.png'),
-		('2', './images/kurthi_peach.png'),
-		('3', './images/kurthi_lavender.png'),
-		('3', './images/kurthi_peach.png'),
-		('3', './images/kurthi_mint.png');
-		`
-		db.Exec(seedImgQuery)
 	}
 
 	var configCount int

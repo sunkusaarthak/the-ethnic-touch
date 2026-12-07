@@ -20,7 +20,7 @@ import VipVoucherCard from '../components/home/VipVoucherCard';
 import PatronReviews from '../components/home/PatronReviews';
 import useSEO from '../utils/useSEO';
 
-const Home = ({ productsGlobal, wishlist, toggleWishlist, addToCart }) => {
+const Home = ({ productsGlobal, catalogStatus, retryCatalog, wishlist, toggleWishlist, addToCart }) => {
     useSEO({
         title: "The Ethnic Touch | Pure Cotton Jaipur Kurtis & Ethnic Wear",
         description: "Shop handcrafted 100% pure cotton Jaipur kurtis, straight cut kurtis, short tunics, and festive Anarkalis. Premium quality, direct from Jaipur delivered across India & Hyderabad.",
@@ -85,7 +85,7 @@ const Home = ({ productsGlobal, wishlist, toggleWishlist, addToCart }) => {
     return (
         <main className="modern-ecommerce-homepage" role="main">
             {/* 1. App-Style Category Story Bubbles */}
-            <CategoryStories />
+            <CategoryStories products={productsGlobal} reels={homepageConfig?.instagram?.reels || []} />
 
             {/* 3. Luxury Multi-Slide Hero Showcase (Data from Backend) */}
             <HeroSlider 
@@ -95,6 +95,8 @@ const Home = ({ productsGlobal, wishlist, toggleWishlist, addToCart }) => {
             {/* 4. Curated Tabbed Product Showcase with Quick-Add Size Drawer */}
             <CuratedShowcase 
                 products={productsGlobal}
+                catalogStatus={catalogStatus}
+                retryCatalog={retryCatalog}
                 wishlist={effectiveWishlist}
                 toggleWishlist={effectiveToggleWishlist}
                 addToCart={effectiveAddToCart}

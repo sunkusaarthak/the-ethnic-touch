@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Play, Heart, Eye, ShoppingBag, X, ExternalLink, Loader2, Check } from 'lucide-react';
-import { featuredReels as defaultReels, INSTAGRAM_HANDLE, INSTAGRAM_PROFILE_URL } from '../../data/instagramReels';
+import { INSTAGRAM_HANDLE, INSTAGRAM_PROFILE_URL } from '../../data/instagramReels';
 import { useCookieChoice } from '../../utils/cookieChoice';
 import ImageWithSkeleton from '../ImageWithSkeleton';
 import { getOptimizedImageUrl } from '../../utils/imageHelper';
@@ -24,7 +24,6 @@ const InstagramIcon = ({ size = 18, color = 'currentColor', ...props }) => (
     </svg>
 );
 
-const DEFAULT_FALLBACK_SIZES = ['XS', 'S', 'M', 'L', 'XL'];
 
 const extractReelCode = (url) => {
     if (!url) return '';
@@ -36,16 +35,12 @@ const normalizeReel = (r, productsGlobal = []) => {
     const isHit = r.isHitReel !== undefined ? r.isHitReel : (r.is_hit_reel !== undefined ? r.is_hit_reel : false);
     const prodId = r.productId || r.product_id || (r.product ? r.product.id : '');
     const matchedProduct = (productsGlobal || []).find(p => String(p.id) === String(prodId));
+    if (!matchedProduct) return null;
     const instaUrl = r.instagramUrl || r.instagram_url || 'https://www.instagram.com/theethnictouch.co';
     const reelCode = r.reelCode || r.reel_code || extractReelCode(instaUrl);
-    const rawThumb = r.thumbnail || matchedProduct?.imageUrl || '/images/kurthi_peach.png';
+    const rawThumb = r.thumbnail || matchedProduct.imageUrl;
     const thumb = getOptimizedImageUrl(rawThumb);
     const videoUrl = r.videoUrl || r.video_url || '';
-
-    const resolvedSizes = (matchedProduct?.sizes && matchedProduct.sizes.length > 0)
-        ? matchedProduct.sizes
-        : (r.product?.sizes && r.product.sizes.length > 0 ? r.product.sizes : DEFAULT_FALLBACK_SIZES);
-    const resolvedSizesStock = matchedProduct?.sizesStock || r.product?.sizesStock || {};
 
     return {
         id: r.id || 'reel-item',
@@ -54,35 +49,13 @@ const normalizeReel = (r, productsGlobal = []) => {
         instagramUrl: instaUrl,
         reelCode: reelCode,
         videoUrl: videoUrl,
-        title: r.title || (matchedProduct ? matchedProduct.name : 'Curated Silhouette'),
-        caption: r.caption || (matchedProduct ? `${matchedProduct.fabric || 'Pure Cotton'} kurti crafted for everyday elegance.` : ''),
+        title: r.title || matchedProduct.name,
+        caption: r.caption || matchedProduct.description,
         author: r.author || '@theethnictouch.co',
         likes: r.likes || 'Trending',
         views: r.views || (isHit ? 'Hit Reel' : 'Latest Drop'),
         thumbnail: thumb,
-        product: matchedProduct ? {
-            id: matchedProduct.id,
-            name: matchedProduct.name,
-            price: Number(matchedProduct.price) || 499,
-            imageUrl: matchedProduct.imageUrl || thumb,
-            category: matchedProduct.category || 'Silhouettes',
-            fabric: matchedProduct.fabric || 'Pure Cotton',
-            sizes: resolvedSizes,
-            sizesStock: resolvedSizesStock
-        } : (r.product ? {
-            ...r.product,
-            sizes: resolvedSizes,
-            sizesStock: resolvedSizesStock
-        } : {
-            id: prodId || 'p_Pi_88000',
-            name: r.title || 'Jaipur Handcrafted Kurti',
-            price: 549,
-            imageUrl: thumb,
-            category: 'Straight Cut',
-            fabric: 'Pure Cotton',
-            sizes: DEFAULT_FALLBACK_SIZES,
-            sizesStock: {}
-        })
+        product: matchedProduct
     };
 };
 
@@ -91,10 +64,8 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
     const navigate = useNavigate();
     const handle = instagramConfig?.handle || INSTAGRAM_HANDLE;
     const profileUrl = instagramConfig?.profile_url || INSTAGRAM_PROFILE_URL;
-    const rawReels = (instagramConfig?.reels && instagramConfig.reels.length > 0) 
-        ? instagramConfig.reels 
-        : defaultReels;
-    const reels = rawReels.map(r => normalizeReel(r, productsGlobal));
+    const rawReels = instagramConfig?.reels || [];
+    const reels = rawReels.map(r => normalizeReel(r, productsGlobal)).filter(Boolean);
 
     const [activeReel, setActiveReel] = useState(null);
     const [selectedSize, setSelectedSize] = useState('M');
@@ -197,27 +168,8 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
         : '';
 
     // Resolve active product directly from latest database state if available
-    const activeProduct = useMemo(() => {
-        if (!activeReel) return null;
-        const prodId = activeReel.productId || activeReel.product?.id;
-        const matched = (productsGlobal || []).find(p => String(p.id) === String(prodId));
-        if (matched) {
-            return {
-                ...matched,
-                price: Number(matched.price) || activeReel.product?.price || 499,
-                imageUrl: matched.imageUrl || activeReel.thumbnail,
-                category: matched.category || 'Silhouettes',
-                fabric: matched.fabric || 'Pure Cotton',
-                sizes: (matched.sizes && matched.sizes.length > 0) ? matched.sizes : DEFAULT_FALLBACK_SIZES,
-                sizesStock: matched.sizesStock || {}
-            };
-        }
-        return activeReel.product;
-    }, [activeReel, productsGlobal]);
-
-    const activeSizes = activeProduct?.sizes && activeProduct.sizes.length > 0 
-        ? activeProduct.sizes 
-        : DEFAULT_FALLBACK_SIZES;
+    const activeProduct = productsGlobal.find(product => String(product.id) === String(activeReel?.productId));
+    const activeSizes = activeProduct?.sizes || [];
     const activeSizesStock = activeProduct?.sizesStock || {};
 
     const handleOpenReel = (reel, e) => {
@@ -227,11 +179,11 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
         }
         const prodId = reel.productId || reel.product?.id;
         const matched = (productsGlobal || []).find(p => String(p.id) === String(prodId)) || reel.product;
-        const sizes = (matched?.sizes && matched.sizes.length > 0) ? matched.sizes : DEFAULT_FALLBACK_SIZES;
+        const sizes = (matched?.sizes && matched.sizes.length > 0) ? matched.sizes : [];
         const sizesStock = matched?.sizesStock || {};
 
         // Auto-select first in-stock size (stock !== 0)
-        const firstInStock = sizes.find(sz => (sizesStock[sz] !== undefined ? sizesStock[sz] > 0 : true)) || sizes[0] || 'M';
+        const firstInStock = sizes.find(sz => (sizesStock[sz] !== undefined ? sizesStock[sz] > 0 : true)) || sizes[0] || '';
 
         setActiveReel(reel);
         setSelectedSize(firstInStock);
@@ -289,10 +241,6 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
         if (!activeProduct || !selectedSize || isCurrentSizeOutOfStock) return;
         addToCart({
             ...activeProduct,
-            id: activeProduct.id || activeProduct.productId || 'p_Pi_88000',
-            name: activeProduct.name || activeProduct.title || 'Pink Paisley Printed Straight Kurti',
-            price: Number(activeProduct.price) || 549,
-            imageUrl: getOptimizedImageUrl(activeProduct.imageUrl || activeReel?.thumbnail || '/images/kurthi_peach.png'),
             size: selectedSize,
             quantity: 1
         });
@@ -300,6 +248,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
         setTimeout(() => setAddedSuccess(false), 2500);
     };
 
+    if (!reels.length) return null;
     return (
         <section className="reels-section" id="reels-showcase-section" aria-label="Instagram Shoppable Reels">
             <div className="reels-header">
@@ -372,7 +321,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
             </div>
 
             {/* Interactive Shoppable Reel Modal */}
-            {activeReel && (
+            {activeReel && activeProduct && (
                 <div 
                     className="reel-modal-backdrop"
                     onClick={closeReelModal}
@@ -481,7 +430,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
                                     {activeProduct.name}
                                 </h3>
                                 <p style={{ fontSize: isMobile ? '0.76rem' : '0.88rem', color: '#6C6863', lineHeight: '1.4', marginBottom: isMobile ? '0.45rem' : '1.25rem', whiteSpace: isMobile ? 'nowrap' : 'normal', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {activeReel.caption || `${activeProduct.fabric || 'Pure Cotton'} kurti crafted for everyday elegance.`}
+                                    {activeReel.caption}
                                 </p>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '0.65rem' : '1rem', padding: isMobile ? '0.4rem 0.65rem' : '1rem', background: '#FAF8F5', borderRadius: '12px', marginBottom: isMobile ? '0.45rem' : '1.5rem', border: '1px solid rgba(0,0,0,0.04)' }}>
@@ -495,10 +444,10 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
                                             {activeProduct.category}
                                         </div>
                                         <div style={{ fontSize: isMobile ? '1.05rem' : '1.2rem', fontWeight: '700', color: 'var(--color-text)' }}>
-                                            ₹{(Number(activeProduct?.price) || 549).toLocaleString('en-IN')}
+                                            ₹{Number(activeProduct.price).toLocaleString('en-IN')}
                                         </div>
                                         <div style={{ fontSize: isMobile ? '0.68rem' : '0.74rem', color: '#5B8E7D', fontWeight: '600', marginTop: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                            ✓ 100% Pure Breathable Jaipur {activeProduct.fabric || 'Cotton'}
+                                            {activeProduct.fabric}
                                         </div>
                                     </div>
                                 </div>
@@ -605,7 +554,7 @@ const InstaReelsShowcase = ({ instagramConfig, productsGlobal = [], addToCart })
                                         <>Size {selectedSize} Out of Stock</>
                                     ) : (
                                         <>
-                                            <ShoppingBag size={18} /> Add Size {selectedSize} to Bag &bull; ₹{(Number(activeProduct?.price) || 549).toLocaleString('en-IN')}
+                                            <ShoppingBag size={18} /> Add Size {selectedSize} to Bag &bull; ₹{Number(activeProduct.price).toLocaleString('en-IN')}
                                         </>
                                     )}
                                 </button>

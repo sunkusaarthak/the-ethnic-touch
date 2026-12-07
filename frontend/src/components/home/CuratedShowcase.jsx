@@ -8,7 +8,7 @@ import { productDiscountPercent, saleProduct, useSale } from '../../context/Sale
 
 const STANDARD_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
 
-const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
+const CuratedShowcase = ({ products, catalogStatus, retryCatalog, wishlist, toggleWishlist, addToCart }) => {
     const { sale } = useSale();
     const [activeTab, setActiveTab] = useState('trending');
     const [selectedProductForSize, setSelectedProductForSize] = useState(null);
@@ -94,8 +94,13 @@ const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
             </div>
 
             {/* Product Grid */}
-            {!products || products.length === 0 ? (
+            {catalogStatus === 'loading' ? (
                 <ProductSkeletonGrid count={4} />
+            ) : catalogStatus === 'error' ? (
+                <div role="status">
+                    <p>We couldn’t load the collection.</p>
+                    <button type="button" className="btn-hero-secondary" onClick={retryCatalog}>Try again</button>
+                </div>
             ) : filteredProducts.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '3rem 0', color: '#8C8781' }}>
                     <p>No products found in this collection. Weaving new pieces soon!</p>
@@ -189,7 +194,7 @@ const CuratedShowcase = ({ products, wishlist, toggleWishlist, addToCart }) => {
             {/* Bottom View All Link */}
             <div style={{ textAlign: 'center', marginTop: '3rem' }}>
                 <Link to="/shop" className="btn-hero-secondary" style={{ display: 'inline-flex' }}>
-                    View Complete Wardrobe ({products ? products.length : 0} Styles)
+                    View Complete Wardrobe{catalogStatus === 'ready' && products.length > 0 && ` (${products.length} Styles)`}
                     <ArrowRight size={16} />
                 </Link>
             </div>

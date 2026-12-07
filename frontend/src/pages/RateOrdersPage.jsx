@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Sparkles, CheckCircle2 } from 'lucide-react';
 import OrderRatingCard from '../components/OrderRatingCard';
+import { RateOrdersSkeleton } from '../components/LoadingSkeletons';
 import '../components/OrderRatingCard.css';
 
 export default function RateOrdersPage({ authUser, reviewBacklog = [], onReviewCompleted, refreshReviewBacklog, onViewed }) {
@@ -83,9 +84,7 @@ export default function RateOrdersPage({ authUser, reviewBacklog = [], onReviewC
                     </button>
                 </section>
             ) : loading && !hasPending && !hasCompletedHere ? (
-                <div style={{ padding: '3rem 1rem', textAlign: 'center', color: 'var(--color-text-light)' }}>
-                    Loading your orders…
-                </div>
+                <RateOrdersSkeleton count={2} />
             ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                     {completedOrders.map(order => (

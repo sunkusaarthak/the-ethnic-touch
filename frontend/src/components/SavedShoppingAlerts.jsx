@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, ChevronDown } from 'lucide-react';
 import { API_BASE_URL } from '../data/config';
+import { SavedAlertsSkeleton } from './LoadingSkeletons';
 import './StorePreferences.css';
 
 export default function SavedShoppingAlerts({ user }) {
@@ -52,7 +53,11 @@ export default function SavedShoppingAlerts({ user }) {
             <ChevronDown className="account-alerts-chevron" size={17} aria-hidden="true" />
         </summary>
         <div className="account-preference-body">
-            <p className="account-preference-status" role="status">{status || (alerts.length === 0 ? 'No pending alerts.' : '')}</p>
+            {status === 'Loading alerts…' ? (
+                <SavedAlertsSkeleton />
+            ) : (
+                <p className="account-preference-status" role="status">{status || (alerts.length === 0 ? 'No pending alerts.' : '')}</p>
+            )}
             {alerts.length > 0 && <ul>{alerts.map(alert =>
                 <li key={JSON.stringify([alert.productId, alert.size, alert.drop])}>
                     <span>{alert.label}{alert.size && ` · Size ${alert.size}`}</span>

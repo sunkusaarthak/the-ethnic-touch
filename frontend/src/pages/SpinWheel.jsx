@@ -5,6 +5,7 @@ import { Gift, X, ArrowLeft, Loader2, Star } from 'lucide-react';
 import { auth, API_BASE_URL } from '../data/config';
 import { formatError } from '../utils/errors';
 import CopyButton from '../components/CopyButton';
+import { SpinRewardsSkeleton, SpinWheelSkeleton } from '../components/LoadingSkeletons';
 import './SpinWheel.css';
 
 const spinResults = [
@@ -205,7 +206,7 @@ const SpinWheel = ({ reviewBacklog = [] }) => {
             <h1 style={{fontSize: '2.5rem', fontFamily: 'var(--font-heading)', color: 'var(--color-primary)', textAlign: 'center', marginBottom: '0.5rem'}}>Spin & Win!</h1>
             
             {loadingConfig ? (
-                <div style={{textAlign: 'center', padding: '2rem'}}><Loader2 className="spinner" size={32} color="var(--color-primary)" /></div>
+                <SpinWheelSkeleton />
             ) : config && !config.enabled ? (
                 <div style={{textAlign: 'center', padding: '3rem', backgroundColor: '#fff', borderRadius: '12px', boxShadow: '0 4px 15px rgba(0,0,0,0.05)', maxWidth: '500px', width: '100%', margin: '0 auto'}}>
                     <h2 style={{color: 'var(--color-text)', marginBottom: '1rem'}}>Currently Unavailable</h2>
@@ -351,7 +352,7 @@ const SpinWheel = ({ reviewBacklog = [] }) => {
                 <section className="spin-rewards" aria-labelledby="free-kurthi-rewards">
                     <h2 id="free-kurthi-rewards">My Free Kurthi Rewards</h2>
                     {rewardsError ? <p>Could not load your rewards. Refresh to try again.</p> :
-                        !freeRewards ? <p role="status">Loading rewards…</p> :
+                        !freeRewards ? <SpinRewardsSkeleton /> :
                         freeRewards.length === 0 ? <p>You have no Free Kurthi coupons available.</p> :
                         <ul>
                             {freeRewards.map(coupon => (

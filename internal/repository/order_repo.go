@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -67,11 +68,13 @@ type OrderRepository interface {
 }
 
 type postgresOrderRepo struct {
-	db *sql.DB
+	policyEffectiveAt time.Time
+	db                *sql.DB
 }
 
 func NewOrderRepository(db *sql.DB) *postgresOrderRepo {
-	return &postgresOrderRepo{db: db}
+	date, _ := time.Parse(time.RFC3339, strings.TrimSpace(os.Getenv("AFTER_SALES_POLICY_EFFECTIVE_AT")))
+	return &postgresOrderRepo{db: db, policyEffectiveAt: date}
 }
 
 // orderColumns is the shared SELECT column list for orders.
@@ -85,7 +88,8 @@ const orderColumns = `id, checkout_user_id, customer_email, total_amount, discou
 	COALESCE(pickup_collected_at, ''), COALESCE(pickup_collected_by, ''),
 	COALESCE(pickup_notification_sent, FALSE), dispatch_started_at, COALESCE(dispatch_error, ''), spin_tickets_awarded,
 	COALESCE((SELECT e.status FROM order_tracking_events e WHERE e.order_id = orders.id
-		ORDER BY e.occurred_at DESC, e.status DESC LIMIT 1), '')`
+		ORDER BY e.occurred_at DESC, e.status DESC LIMIT 1), ''),
+	delivered_at, COALESCE(delivery_time_source, ''), delivery_time_conflict, after_sales_policy`
 
 func scanOrder(scanner interface {
 	Scan(dest ...interface{}) error
@@ -99,6 +103,7 @@ func scanOrder(scanner interface {
 		&o.FulfilmentType, &o.PickupLocationSnapshot,
 		&o.PickupCollectedAt, &o.PickupCollectedBy, &o.PickupNotificationSent,
 		&o.DispatchStartedAt, &o.DispatchError, &o.SpinTicketsAwarded, &o.TrackingStatus,
+		&o.DeliveredAt, &o.DeliveryTimeSource, &o.DeliveryTimeConflict, &o.AfterSalesPolicy,
 	)
 	if err == nil {
 		o.IsPreorder = o.FulfilmentType == models.FulfilmentTypePreorderStorePickup || o.FulfilmentType == models.FulfilmentTypePreorderHomeDelivery
@@ -187,7 +192,7 @@ func (r *postgresOrderRepo) ConfirmStorePickup(orderID string) error {
 		return fmt.Errorf("order is not eligible for regular store pickup")
 	}
 	if paymentMethod == "online" && (status == "paid" || status == "ready_for_pickup") {
-		if _, err := tx.Exec(`UPDATE orders SET status = 'picked_up' WHERE id = $1`, orderID); err != nil {
+		if _, err := tx.Exec(`UPDATE orders SET status = 'picked_up', pickup_collected_at = $2 WHERE id = $1`, orderID, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 			return fmt.Errorf("confirm prepaid store pickup: %w", err)
 		}
 		return tx.Commit()
@@ -225,7 +230,7 @@ func (r *postgresOrderRepo) ConfirmStorePickup(orderID string) error {
 	}
 
 	// 3. Update order status
-	_, err = tx.Exec("UPDATE orders SET status = 'picked_up' WHERE id = $1", orderID)
+	_, err = tx.Exec(`UPDATE orders SET status = 'picked_up', pickup_collected_at = $2 WHERE id = $1`, orderID, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("failed to update order status: %w", err)
 	}
@@ -403,15 +408,19 @@ func (r *postgresOrderRepo) CreateOrderWithTransaction(order *models.Order, stoc
 		createdAt = order.CreatedAt
 	}
 
+	policy := "legacy"
+	if placed, err := time.Parse(time.RFC3339Nano, createdAt); err == nil && !r.policyEffectiveAt.IsZero() && !placed.Before(r.policyEffectiveAt) {
+		policy = models.AfterSalesPolicyVersion
+	}
 	_, err = tx.Exec(`INSERT INTO orders (id, customer_email, total_amount, discount_amt, coupon_code, status, created_at,
 		razorpay_order_id, razorpay_payment_id,
 		shipping_name, shipping_phone, shipping_address, shipping_city, shipping_state, shipping_zip_code,
-		checkout_type, payment_method, fulfilment_type, pickup_location_snapshot, checkout_user_id, checkout_fingerprint)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+		checkout_type, payment_method, fulfilment_type, pickup_location_snapshot, checkout_user_id, checkout_fingerprint, after_sales_policy)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
 		order.ID, order.CustomerEmail, order.TotalAmount, order.DiscountAmt, order.CouponCode, order.Status, createdAt,
 		order.RazorpayOrderID, order.RazorpayPaymentID, order.ShippingName, order.ShippingPhone, order.ShippingAddress,
 		order.ShippingCity, order.ShippingState, order.ShippingZIPCode, order.CheckoutType, order.PaymentMethod,
-		order.FulfilmentType, order.PickupLocationSnapshot, order.CheckoutUserID, order.CheckoutFingerprint)
+		order.FulfilmentType, order.PickupLocationSnapshot, order.CheckoutUserID, order.CheckoutFingerprint, policy)
 	if err != nil {
 		return fmt.Errorf("failed to insert order: %w", err)
 	}
@@ -862,36 +871,124 @@ func (r *postgresOrderRepo) ResolveDeliveryDispatch(orderID, tracking string) er
 }
 
 func (r *postgresOrderRepo) ApplyCarrierTrackingUpdate(orderID, status, tracking, eventTime string) error {
-	return shipmentUpdateResult(r.db.Exec(`UPDATE orders SET status = $2,
-		tracking_number = COALESCE(NULLIF($3, ''), tracking_number),
-		shipped_at = COALESCE(NULLIF(shipped_at, ''), $4), dispatch_started_at = NULL, dispatch_error = NULL
-		WHERE id = $1 AND checkout_type IN ('delivery', 'hyderabad_instant')
-		AND COALESCE(fulfilment_type, '') <> 'PREORDER_STORE_PICKUP'
-		AND (status IN ('paid', 'dispatching', 'dispatch_review', 'shipped') OR (status = 'delivered' AND $2 = 'delivered'))`,
-		orderID, status, tracking, eventTime))
-}
-
-func (r *postgresOrderRepo) RecordShipmentEvent(orderID, tracking string, event models.ShipmentEvent) error {
-	var matched bool
-	err := r.db.QueryRow(`WITH matching_order AS (
-		SELECT id FROM orders WHERE id = $1 AND tracking_number = $2 AND checkout_type = 'delivery'
-		AND COALESCE(fulfilment_type, '') <> 'PREORDER_STORE_PICKUP'
-	), recorded AS (
-		INSERT INTO order_tracking_events (order_id, status, occurred_at, location)
-		SELECT id, $3, $4, $5 FROM matching_order ON CONFLICT DO NOTHING RETURNING order_id
-	) SELECT EXISTS(SELECT 1 FROM matching_order)`, orderID, tracking, event.Status, event.OccurredAt, event.Location).Scan(&matched)
+	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
-	if !matched {
+	defer tx.Rollback()
+	stamp, parseErr := time.Parse(time.RFC3339Nano, eventTime)
+	if parseErr != nil {
+		stamp = time.Now()
+	}
+	if err := shipmentUpdateResult(tx.Exec(`UPDATE orders SET status = $2,
+		tracking_number = COALESCE(NULLIF($3, ''), tracking_number),
+		shipped_at = COALESCE(NULLIF(shipped_at, ''), $4), dispatch_started_at = NULL, dispatch_error = NULL
+		WHERE id = $1 AND checkout_type IN ('delivery', 'hyderabad_instant')
+		AND ($3='' OR COALESCE(tracking_number,'') IN ('','Pending checkout / paid dispatch',$3))
+ AND COALESCE(fulfilment_type, '') <> 'PREORDER_STORE_PICKUP'
+		AND (status IN ('paid', 'dispatching', 'dispatch_review', 'shipped') OR (status = 'delivered' AND $2 = 'delivered'))`,
+		orderID, status, tracking, stamp.UTC().Format(time.RFC3339Nano))); err != nil {
+		return err
+	}
+	if status == "delivered" && parseErr == nil {
+		var waybill string
+		if err := tx.QueryRow("SELECT COALESCE(tracking_number,'') FROM orders WHERE id=$1", orderID).Scan(&waybill); err != nil {
+			return err
+		}
+		if waybill != "" && waybill != "Pending checkout / paid dispatch" {
+			if err := recordShipmentEvent(tx, orderID, waybill, models.ShipmentEvent{Status: status, OccurredAt: stamp}); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *postgresOrderRepo) RecordShipmentEvent(orderID, tracking string, event models.ShipmentEvent) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := recordShipmentEvent(tx, orderID, tracking, event); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func recordShipmentEvent(tx *sql.Tx, orderID, tracking string, event models.ShipmentEvent) error {
+	var createdAt string
+	err := tx.QueryRow(`SELECT COALESCE(created_at, '') FROM orders
+		WHERE id = $1 AND tracking_number = $2 AND checkout_type IN ('delivery','hyderabad_instant')
+		AND COALESCE(fulfilment_type, '') <> 'PREORDER_STORE_PICKUP' FOR UPDATE`, orderID, tracking).Scan(&createdAt)
+	if err == sql.ErrNoRows {
 		return ErrInvalidShipmentTransition
+	}
+	if err != nil {
+		return err
+	}
+	placedAt, parseErr := time.Parse(time.RFC3339Nano, createdAt)
+	if event.Status == "delivered" && (event.OccurredAt.After(time.Now()) || (parseErr == nil && event.OccurredAt.Before(placedAt))) {
+		return ErrInvalidShipmentTransition
+	}
+	if _, err := tx.Exec(`INSERT INTO order_tracking_events (order_id, status, occurred_at, location)
+		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, orderID, event.Status, event.OccurredAt, event.Location); err != nil {
+		return err
+	}
+	if event.Status == "delivered" && parseErr == nil {
+		_, err := tx.Exec(`UPDATE orders SET
+			delivery_time_conflict = delivery_time_conflict OR (
+				delivered_at IS NOT NULL AND (delivered_at AT TIME ZONE 'Asia/Kolkata')::date <> ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+			),
+			delivery_time_source = COALESCE(delivery_time_source, 'delhivery'),
+			delivered_at = COALESCE(delivered_at, $2)
+			WHERE id = $1`, orderID, event.OccurredAt)
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+func (r *postgresOrderRepo) ConfirmInstantDelivery(ctx context.Context, id, actor string, delivered time.Time) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var created string
+	var existing *time.Time
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(created_at,''), delivered_at FROM orders WHERE id=$1
+ AND checkout_type='hyderabad_instant' AND (status='dispatched_instant' OR
+ (status='paid' AND COALESCE(tracking_number,'') IN ('','Pending checkout / paid dispatch') AND dispatch_started_at IS NULL) OR
+ (status='delivered' AND delivery_time_source='staff')) FOR UPDATE`, id).Scan(&created, &existing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidShipmentTransition
+	}
+	if err != nil {
+		return err
+	}
+	placed, err := time.Parse(time.RFC3339Nano, created)
+	delivered = delivered.UTC().Truncate(time.Microsecond)
+	if err != nil || actor == "" || delivered.Before(placed) || delivered.After(time.Now()) {
+		return ErrInvalidShipmentTransition
+	}
+	if existing != nil {
+		if !existing.Equal(delivered) {
+			return ErrInvalidShipmentTransition
+		}
+		return tx.Commit()
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE orders SET status='delivered',delivered_at=$2,delivery_time_source='staff',delivery_confirmed_by=$3 WHERE id=$1`, id, delivered, actor)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (r *postgresOrderRepo) ClaimTrackingOrders() ([]models.Order, error) {
 	rows, err := r.db.Query(`UPDATE orders SET tracking_checked_at = NOW() WHERE id IN (
-		SELECT id FROM orders WHERE checkout_type = 'delivery' AND status IN ('shipped', 'delivered')
+		SELECT id FROM orders WHERE checkout_type IN ('delivery','hyderabad_instant') AND status IN ('shipped', 'delivered')
 		AND COALESCE(tracking_number, '') NOT IN ('', 'DUMMY_TRACKING', 'DLV_UPDATE', 'DELHIVERY_DISPATCHED', 'Pending checkout / paid dispatch')
 		AND (tracking_checked_at IS NULL OR tracking_checked_at < NOW() - INTERVAL '30 minutes')
 		AND COALESCE((SELECT e.status FROM order_tracking_events e WHERE e.order_id = orders.id

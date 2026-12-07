@@ -5,6 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import Cart from './Cart';
 import CouponOfferPreview from '../components/CouponOfferPreview';
 import ImageWithSkeleton from '../components/ImageWithSkeleton';
+import { ProductDetailsSkeleton } from '../components/LoadingSkeletons';
 import { getOptimizedImageUrl } from '../utils/imageHelper';
 import { API_BASE_URL } from '../data/config';
 import { fetchWithAuth } from '../utils/apiClient';
@@ -232,12 +233,7 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
     }, [product]);
 
     if (isFetchingDelta) {
-        return (
-            <div style={{padding: '10rem 5%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center'}}>
-                <div className="loader" style={{marginBottom: '1rem'}}></div>
-                <h3 style={{color: '#8c8883', fontWeight: 500, fontFamily: 'var(--font-heading)'}}>Loading product details...</h3>
-            </div>
-        );
+        return <ProductDetailsSkeleton />;
     }
 
     if (notFound || !product) {

@@ -47,6 +47,26 @@ test.describe('Catalog Exploration & Product Details Spec', () => {
     await expect(page).toHaveURL(/\/shop(?:\?|$)/);
   });
 
+  test('Home retries a failed catalog request and shows the returned product and price', async ({ page }) => {
+    let available = false;
+    await page.route('**/api/products?sortBy=newest', route => available
+      ? route.fulfill({ json: [{ id: 'rust-kurti', name: 'Rust Floral Kurti', price: 499, category: 'Straight Cut', imageUrl: '/images/rust.png' }] })
+      : route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+    await page.goto('/');
+    const showcase = page.locator('#curated-showcase-section');
+    await expect(showcase.getByText('We couldn’t load the collection.')).toBeVisible();
+    await expect(showcase.locator('.advanced-product-card')).toHaveCount(0);
+    await expect(page.locator('#shop-the-look-section, #reels-showcase-section')).toHaveCount(0);
+    available = true;
+    await showcase.getByRole('button', { name: 'Try again' }).click();
+    const lookbook = page.locator('#shop-the-look-section');
+    await expect(lookbook.locator('.lookbook-item-row')).toHaveCount(1);
+    await expect(lookbook.locator('.lookbook-item-price')).toHaveText('₹499');
+    await expect(showcase.getByText('Rust Floral Kurti')).toBeVisible();
+    await expect(showcase.getByText('₹499', { exact: true })).toBeVisible();
+    await expect(showcase.locator('a[href^="/product/rust-kurti/"]').first()).toBeVisible();
+  });
+
   test('Scenario 4.2: Global Search Input Filtering', async ({ page }) => {
     await page.goto('/shop');
     await expect(page.getByText('Cotton Kurti Fixture', { exact: true })).toBeVisible();

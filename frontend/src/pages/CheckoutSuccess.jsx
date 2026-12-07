@@ -3,6 +3,7 @@ import { useNavigate, Link, useLocation, useParams, Routes, Route, Navigate, Bro
 import CopyButton from '../components/CopyButton';
 import OrderRatingCard from '../components/OrderRatingCard';
 import OrderAddressCompletionForm from '../components/OrderAddressCompletionForm';
+import { OrderConfirmationSkeleton } from '../components/LoadingSkeletons';
 import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../utils/apiClient';
@@ -67,7 +68,7 @@ const CheckoutSuccess = ({ reviewBacklog = [], onReviewCompleted, refreshReviewB
                         setPickupConfig(JSON.parse(orderData.pickupLocationSnapshot));
                     } catch (_) { }
                 }
-                if (orderData.status === 'pending' && ++checks < 8) {
+                if (['pending', 'pending_payment'].includes(orderData.status) && orderData.paymentMethod !== 'offline_qr' && ++checks < 8) {
                     timer = setTimeout(loadOrder, 5000);
                 }
             } catch (err) {
@@ -143,6 +144,9 @@ const CheckoutSuccess = ({ reviewBacklog = [], onReviewCompleted, refreshReviewB
     }
 
     if (!confirmed) {
+        if (!fetchedOrder && !statusError && (authLoading || Boolean(authUser))) {
+            return <OrderConfirmationSkeleton />;
+        }
         const pending = orderStatus === 'pending';
         const review = orderStatus === 'payment_review';
         const refunded = orderStatus === 'refunded';
@@ -150,7 +154,7 @@ const CheckoutSuccess = ({ reviewBacklog = [], onReviewCompleted, refreshReviewB
         const title = review ? 'Payment received. Order under review' : refunded ? 'Order refunded' : failed ? 'Order closed' :
             pending ? 'Waiting for payment confirmation' : 'Order status';
         const redirect = '/checkout-success?orderId=' + encodeURIComponent(orderId);
-        const message = authLoading ? 'Loading your account…' : !authUser ? 'Sign in to check this order.' :
+        const message = !authUser ? 'Sign in to check this order.' :
             statusError || (review ? 'Your payment was received. Contact the store with your order number before trying again.' :
                 refunded ? 'The full payment was refunded to your original payment method.' :
                 failed ? 'This order is closed. Contact the store if money was deducted.' :

@@ -224,6 +224,16 @@ func (h *OrderHandler) HandleCancelOrder(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Order cancellation processed"})
 }
 
+func (h *OrderHandler) AfterSalesEligibility(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	order, ok := h.getAuthorizedOrder(w, r, r.PathValue("id"), false)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(service.EvaluateAfterSales(*order, time.Now()))
+}
+
 func (h *OrderHandler) HandleGetOrder(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -307,6 +317,11 @@ func (h *OrderHandler) getAuthorizedOrder(w http.ResponseWriter, r *http.Request
 		return nil, false
 	}
 	order, err := h.svc.GetOrder(orderID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, service.ErrOrderNotFound) {
+		log.Printf("Order lookup failed (%T)", err)
+		writeOrderError(w, http.StatusServiceUnavailable, "Could not load the order. Please try again.")
+		return nil, false
+	}
 	if err != nil || order == nil || (!allowStaff && order.CheckoutUserID != identity.UID) {
 		writeOrderError(w, http.StatusNotFound, "Order not found")
 		return nil, false

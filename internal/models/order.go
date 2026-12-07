@@ -30,7 +30,10 @@ type OrderListScope struct {
 }
 
 // Order represents a customer purchase
+const AfterSalesPolicyVersion = "after-sales-v1"
+
 type Order struct {
+	AfterSalesPolicy       string          `json:"-"`
 	CheckoutUserID         string          `json:"-"`
 	CheckoutFingerprint    string          `json:"-"`
 	ID                     string          `json:"id"`
@@ -49,6 +52,9 @@ type Order struct {
 	ReviewSpinStatus       string          `json:"reviewSpinStatus,omitempty"`
 	EarnedCoupon           string          `json:"earnedCoupon,omitempty"`
 	ShippedAt              string          `json:"shippedAt"`
+	DeliveredAt            *time.Time      `json:"deliveredAt,omitempty"`
+	DeliveryTimeSource     string          `json:"-"`
+	DeliveryTimeConflict   bool            `json:"-"`
 	DispatchStartedAt      *time.Time      `json:"dispatchStartedAt,omitempty"`
 	DispatchError          string          `json:"dispatchError,omitempty"`
 	Items                  []OrderItem     `json:"items"`

@@ -145,16 +145,20 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     };
 
     useEffect(() => {
-        if (paymentCompleteRef.current) return;
+        if (ordering || paymentCompleteRef.current) return;
         if (authLoading) return; // Wait for Firebase session restoration on page refresh
         if (!authUser) {
             navigate('/auth?redirect=/checkout');
             return;
         }
-        if (!cart || cart.length === 0) {
-            navigate('/cart');
+        // This entry belongs to one checkout. A reload or gateway return resumes its server-backed status.
+        const submitted = window.history.state?.submittedOrder;
+        if (submitted?.uid === authUser.uid && submitted.orderId) {
+            navigate('/checkout-success?orderId=' + encodeURIComponent(submitted.orderId), { replace: true });
+        } else if (!cart || cart.length === 0) {
+            navigate('/cart', { replace: true });
         }
-    }, [cart, authUser, authLoading, navigate]);
+    }, [cart, authUser, authLoading, ordering, navigate]);
 
     const subtotal = (cart || []).reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0);
     const { sale, catalog } = useSale();
@@ -448,11 +452,13 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 showAlert('Your previous checkout is closed. Select checkout again to start a new attempt.', 'Checkout closed', 'notice');
                 return;
             }
+            if (!data.orderId) throw new Error('Order confirmation was missing an order ID.');
+            window.history.replaceState({ ...window.history.state, submittedOrder: { uid: authUser.uid, orderId: data.orderId } }, '');
             if (data.status && !['pending', 'pending_payment'].includes(data.status)) {
                 paymentCompleteRef.current = true;
                 clearCheckoutAttempt(attempt, checkoutAttempts.current);
                 if (!['payment_review', 'refunded'].includes(data.status)) clearCart();
-                navigate(orderStatusUrl);
+                navigate(orderStatusUrl, { replace: true });
                 return;
             }
 
@@ -463,7 +469,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                 clearCart();
                 const effectiveCheckoutType = isPreorder ? (preorderFulfilment === 'STORE_PICKUP' ? 'pickup' : 'delivery') : 'pickup';
                 const effectiveFulfilmentType = isPreorder ? (preorderFulfilment === 'STORE_PICKUP' ? 'PREORDER_STORE_PICKUP' : 'PREORDER_HOME_DELIVERY') : '';
-                navigate('/checkout-success?orderId=' + encodeURIComponent(data.orderId), {
+                navigate(orderStatusUrl, {
+                    replace: true,
                     state: {
                         orderId: data.orderId,
                         checkoutType: effectiveCheckoutType,
@@ -518,6 +525,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                                         : (verifyData.fulfilmentType || '');
 
                                     navigate(orderStatusUrl, {
+                                        replace: true,
                                         state: {
                                             orderId: data.orderId,
                                             gift: verifyData.giftCode,
@@ -535,12 +543,12 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                                         }
                                     });
                                 } else {
-                                    showAlert("Payment verification failed. Please contact store support.", "Payment Error", "error");
+                                    navigate(orderStatusUrl, { replace: true });
                                     setVerifyingPayment(false);
                                     setOrdering(false);
                                 }
                             } catch (e) {
-                                navigate(orderStatusUrl);
+                                navigate(orderStatusUrl, { replace: true });
                             } finally {
                                 setVerifyingPayment(false);
                                 setOrdering(false);
@@ -550,7 +558,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                             ondismiss: function () {
                                 setOrdering(false);
                                 if (data && data.orderId && !paymentCompleteRef.current) {
-                                    navigate(orderStatusUrl);
+                                    navigate(orderStatusUrl, { replace: true });
                                 }
                             }
                         }
@@ -583,7 +591,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
 
     if (authLoading) {
         return (
-            <div style={{ padding: '1.25rem 5% 3rem', maxWidth: '1150px', margin: '0 auto', minHeight: '75vh' }}>
+            <div role="status" aria-label="Loading checkout" style={{ padding: '1.25rem 5% 3rem', maxWidth: '1150px', margin: '0 auto', minHeight: '75vh' }}>
+                <span className="sr-only">Loading checkout…</span>
                 <div className="skeleton-box" style={{ height: '36px', width: '180px', borderRadius: '8px', marginBottom: '1.5rem' }} />
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem' }}>
                     <div className="skeleton-box" style={{ height: '380px', borderRadius: '16px' }} />

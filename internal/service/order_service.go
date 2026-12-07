@@ -1056,11 +1056,7 @@ func (s *orderService) ApplyCarrierTrackingUpdate(orderID, carrierStatus, tracki
 	default:
 		return ErrUnknownCarrierStatus
 	}
-	parsed, err := time.Parse(time.RFC3339, eventTime)
-	if err != nil {
-		parsed = time.Now()
-	}
-	return s.orderRepo.ApplyCarrierTrackingUpdate(orderID, targetStatus, strings.TrimSpace(trackingNumber), parsed.UTC().Format(time.RFC3339))
+	return s.orderRepo.ApplyCarrierTrackingUpdate(orderID, targetStatus, strings.TrimSpace(trackingNumber), eventTime)
 }
 
 func (s *orderService) ConfirmPreorderPickup(orderID, adminEmail, notes string) error {

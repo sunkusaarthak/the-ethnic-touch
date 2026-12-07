@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql"
 	"encoding/json"
+	"slices"
 
 	"ethnictouch/internal/models"
 )
@@ -178,39 +179,16 @@ func (r *configRepository) GetHomepageConfig() (*models.HomepageConfig, error) {
 		return defaultCfg, nil
 	}
 
-	// Ensure customer reviews locations match requested branding: Hyderabad, Hyderabad, Vizag
-	needsReviewUpdate := false
-	for i := range config.Reviews {
-		if (config.Reviews[i].Author == "Ananya R." || config.Reviews[i].ID == 1) && config.Reviews[i].Location != "Hyderabad" {
-			config.Reviews[i].Location = "Hyderabad"
-			needsReviewUpdate = true
-		}
-		if (config.Reviews[i].Author == "Sneha K." || config.Reviews[i].ID == 2) && config.Reviews[i].Location != "Hyderabad" {
-			config.Reviews[i].Location = "Hyderabad"
-			needsReviewUpdate = true
-		}
-		if (config.Reviews[i].Author == "Pooja M." || config.Reviews[i].ID == 3) && config.Reviews[i].Location != "Vizag" {
-			config.Reviews[i].Location = "Vizag"
-			needsReviewUpdate = true
-		}
-	}
-	if len(config.Reviews) >= 3 {
-		if config.Reviews[0].Location != "Hyderabad" {
-			config.Reviews[0].Location = "Hyderabad"
-			needsReviewUpdate = true
-		}
-		if config.Reviews[1].Location != "Hyderabad" {
-			config.Reviews[1].Location = "Hyderabad"
-			needsReviewUpdate = true
-		}
-		if config.Reviews[2].Location != "Vizag" {
-			config.Reviews[2].Location = "Vizag"
-			needsReviewUpdate = true
-		}
-	}
-	if needsReviewUpdate {
-		_ = r.UpdateHomepageConfig(&config)
-	}
+	// Older installations saved the sample content as homepage configuration.
+	config.HeroSlides = slices.DeleteFunc(config.HeroSlides, func(slide models.HeroSlideItem) bool {
+		return (slide.Desc == "Breathable, soft, and easy to wear all day. Handpicked Jaipur prints for office, college, and daily outings starting at just \u20B9449." && slide.Image == "./images/kurthi_peach.png") ||
+			(slide.Desc == "Lightweight, breezy cuts made for hot days and easy pairing with pants, palazzos, or jeans. Priced honestly under \u20B9599." && slide.Image == "./images/kurthi_mint.png")
+	})
+	config.Reviews = slices.DeleteFunc(config.Reviews, func(review models.ReviewItem) bool {
+		return (review.Author == "Ananya R." && review.Quote == "Visited their store near Khajaguda Lake and bought 2 cotton kurtis. The fabric is so soft and comfortable in the Hyderabad heat. Great prices too!") ||
+			(review.Author == "Sneha K." && review.Quote == "Ordered online and received in 3 days. The pink paisley print looks even prettier in person. Perfect for office wear.") ||
+			(review.Author == "Pooja M." && review.Quote == "Finally found affordable pure cotton kurtis under \u20B9550 that don't shrink or fade after washing. Highly recommended!")
+	})
 
 	return &config, nil
 }
@@ -335,39 +313,6 @@ func getDefaultHomepageConfig() *models.HomepageConfig {
 				SecondaryCtaText: "Discover Our Story",
 				SecondaryCtaLink: "/about",
 				Image:            "./images/hero_banner.png",
-				Rating:           "4.9/5",
-				Patrons:          "Hyderabad & Pan-India",
-				Badge:            "100% Pure Cotton",
-			},
-			{
-				ID:               2,
-				Tag:              "Everyday Comfort \u2022 Pure Cotton",
-				TitlePrefix:      "Comfortable Everyday Kurtis in ",
-				TitleHighlight:   "Pure Cotton",
-				Desc:             "Breathable, soft, and easy to wear all day. Handpicked Jaipur prints for office, college, and daily outings starting at just \u20B9449.",
-				PrimaryCtaText:   "Shop All Kurtis",
-				PrimaryCtaLink:   "/shop",
-				SecondaryCtaText: "Under \u20B9500",
-				SecondaryCtaLink: "/shop?priceRange=under-500",
-				Image:            "./images/kurthi_peach.png",
-				Rating:           "4.95/5",
-				Patrons:          "Customer Favorite",
-				Badge:            "Handpicked Prints",
-			},
-			{
-				ID:               3,
-				Tag:              "Khajaguda Store & Online",
-				TitlePrefix:      "Mustard & Olive ",
-				TitleHighlight:   "Short Tunics",
-				Desc:             "Lightweight, breezy cuts made for hot days and easy pairing with pants, palazzos, or jeans. Priced honestly under \u20B9599.",
-				PrimaryCtaText:   "Discover Tunics",
-				PrimaryCtaLink:   "/shop?category=Tunic",
-				SecondaryCtaText: "Get Directions",
-				SecondaryCtaLink: "https://share.google/eSxLvWitpLTqdQkn3",
-				Image:            "./images/kurthi_mint.png",
-				Rating:           "4.88/5",
-				Patrons:          "Daily Essentials",
-				Badge:            "Breathable Cotton",
 			},
 		},
 		FlashDrop: models.FlashDropConfig{
@@ -414,35 +359,7 @@ func getDefaultHomepageConfig() *models.HomepageConfig {
 				},
 			},
 		},
-		Reviews: []models.ReviewItem{
-			{
-				ID:          1,
-				Author:      "Ananya R.",
-				Location:    "Hyderabad",
-				Initials:    "AR",
-				ProductWorn: "Mustard Yellow Mandala Print Kurti",
-				Rating:      5,
-				Quote:       "Visited their store near Khajaguda Lake and bought 2 cotton kurtis. The fabric is so soft and comfortable in the Hyderabad heat. Great prices too!",
-			},
-			{
-				ID:          2,
-				Author:      "Sneha K.",
-				Location:    "Hyderabad",
-				Initials:    "SK",
-				ProductWorn: "Pink Paisley Straight Kurti",
-				Rating:      5,
-				Quote:       "Ordered online and received in 3 days. The pink paisley print looks even prettier in person. Perfect for office wear.",
-			},
-			{
-				ID:          3,
-				Author:      "Pooja M.",
-				Location:    "Vizag",
-				Initials:    "PM",
-				ProductWorn: "Olive Green Floral Short Kurti",
-				Rating:      5,
-				Quote:       "Finally found affordable pure cotton kurtis under \u20B9550 that don't shrink or fade after washing. Highly recommended!",
-			},
-		},
+		Reviews: []models.ReviewItem{},
 		VipVoucher: models.VipVoucherConfig{
 			Code:            "WELCOME10",
 			DiscountPercent: 10,

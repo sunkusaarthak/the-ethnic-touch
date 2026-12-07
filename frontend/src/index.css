@@ -1975,7 +1975,19 @@ textarea {
     padding-top: 0.8rem;
     border-top: 1px solid #EFE8E0;
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
+    gap: 0.6rem;
+}
+
+.order-history-detail-link--subtle {
+    background: #FFFFFF;
+    border-color: #DFD3C5;
+    color: #5C3E28 !important;
+}
+
+.order-history-detail-link--subtle:hover {
+    background: #FAF6F0;
 }
 
 .order-history-detail-link {
@@ -4555,6 +4567,18 @@ button:active, .btn:active, .size-pill:active, .product-card:active {
         background-position: 150% 0;
         opacity: 0.75;
     }
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 .skeleton-box {

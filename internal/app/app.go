@@ -216,6 +216,8 @@ func (a *App) setupRoutes() {
 
 	a.Router.Handle("/api/orders/{id}/cancel", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.HandleCancelOrder))))
 	a.Router.Handle("/api/orders/cancel", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.HandleCancelOrder))))
+	a.Router.Handle("GET /api/orders/{id}/after-sales", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.AfterSalesEligibility))))
+	a.Router.Handle("POST /api/admin/orders/{id}/instant-delivery", adminOnly(handlers.ConfirmInstantDelivery(orderRepo.ConfirmInstantDelivery)))
 	a.Router.Handle("PATCH /api/orders/{id}/address", rateLimiter.Limit(customerAuth(http.HandlerFunc(orderHandler.HandleUpdateOrderAddress))))
 
 	a.Router.Handle("/api/profile/orders", customerAuth(http.HandlerFunc(orderHandler.HandleGetOrder)))

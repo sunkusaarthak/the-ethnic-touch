@@ -344,7 +344,7 @@ function showAdminConfirm(message, title = "Confirm Action", confirmText = "Conf
     });
 }
 
-function showAdminPrompt(message, defaultValue = "", title = "Input Required", confirmText = "Submit", cancelText = "Cancel") {
+function showAdminPrompt(message, defaultValue = "", title = "Input Required", confirmText = "Submit", cancelText = "Cancel", inputType = "text", maxValue = "") {
     return new Promise((resolve) => {
         let modal = document.getElementById('adminCustomPromptModal');
         if (!modal) {
@@ -360,12 +360,14 @@ function showAdminPrompt(message, defaultValue = "", title = "Input Required", c
             document.body.appendChild(modal);
         }
 
+        const safeType = inputType === 'datetime-local' ? 'datetime-local' : 'text';
+        const maxAttr = maxValue ? ` max="${escapeHTML(maxValue)}"` : '';
         modal.innerHTML = `
             <div style="background: #ffffff; border-radius: 18px; max-width: 440px; width: 100%; padding: 2rem 1.8rem; box-shadow: 0 20px 45px rgba(0,0,0,0.22); text-align: left; position: relative; font-family: inherit; box-sizing: border-box; animation: adminModalFadeIn 0.22s ease-out;">
                 <button id="adminPromptCloseBtn" aria-label="Close" style="position: absolute; top: 1.1rem; right: 1.1rem; background: transparent; border: none; font-size: 1.25rem; color: #94a3b8; cursor: pointer; padding: 0.3rem; line-height: 1; border-radius: 6px;">✕</button>
                 <h3 style="font-size: 1.25rem; font-weight: 700; color: #1e293b; margin: 0 0 0.6rem;">${escapeHTML(title)}</h3>
                 <div style="font-size: 0.94rem; color: #475569; line-height: 1.55; margin: 0 0 1.2rem; word-break: break-word; white-space: pre-line;">${escapeHTML(message)}</div>
-                <input type="text" id="adminPromptInput" value="${escapeHTML(defaultValue || '')}" style="width: 100%; box-sizing: border-box; padding: 0.8rem 0.9rem; border: 1.5px solid #cbd5e1; border-radius: 10px; font-size: 0.95rem; margin-bottom: 1.4rem; font-family: inherit; outline: none; transition: border-color 0.15s;" />
+                <input type="${safeType}" id="adminPromptInput" value="${escapeHTML(defaultValue || '')}"${maxAttr} style="width: 100%; box-sizing: border-box; padding: 0.8rem 0.9rem; border: 1.5px solid #cbd5e1; border-radius: 10px; font-size: 0.95rem; margin-bottom: 1.4rem; font-family: inherit; outline: none; transition: border-color 0.15s;" />
                 <div style="display: flex; gap: 0.75rem; justify-content: flex-end;">
                     <button id="adminPromptCancelBtn" style="padding: 0.75rem 1.25rem; font-size: 0.92rem; font-weight: 600; background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 10px; cursor: pointer;">${escapeHTML(cancelText)}</button>
                     <button id="adminPromptOkBtn" style="padding: 0.75rem 1.25rem; font-size: 0.92rem; font-weight: 600; background: #8C5835; color: #ffffff; border: none; border-radius: 10px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">${escapeHTML(confirmText)}</button>
@@ -375,7 +377,7 @@ function showAdminPrompt(message, defaultValue = "", title = "Input Required", c
         modal.style.display = 'flex';
         const input = document.getElementById('adminPromptInput');
         input.focus();
-        input.select();
+        if (safeType === 'text') input.select();
 
         let isResolved = false;
         const close = (val) => {
@@ -1075,6 +1077,64 @@ function orderFulfillmentLabel(order) {
     return order.checkoutType || 'Unspecified';
 }
 
+function toLocalDatetimeValue(date) {
+    if (!(date instanceof Date) || !Number.isFinite(date.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function isInstantDeliveryConfirmEligible(order) {
+    if (!order || order.checkoutType !== 'hyderabad_instant') return false;
+    if (order.status === 'dispatched_instant' || order.status === 'delivered') return true;
+    if (order.status === 'paid') {
+        const tracking = String(order.trackingNumber || '').trim();
+        return (!tracking || tracking === 'Pending checkout / paid dispatch') && !order.dispatchStartedAt;
+    }
+    return false;
+}
+
+async function confirmInstantDeliveryOrder(order, triggerBtn, onDone) {
+    const now = new Date();
+    const initialDate = order.deliveredAt ? new Date(order.deliveredAt) : now;
+    const raw = await showAdminPrompt(
+        `Record the handover date & time for Hyderabad instant order ${order.id}. This starts the 4-day return/exchange window in IST.`,
+        toLocalDatetimeValue(Number.isFinite(initialDate.getTime()) ? initialDate : now),
+        'Confirm Instant Delivery',
+        'Save Delivery Time',
+        'Cancel',
+        'datetime-local',
+        toLocalDatetimeValue(now)
+    );
+    if (raw === null) return;
+    const parsed = new Date(raw);
+    if (!raw || !Number.isFinite(parsed.getTime()) || parsed.getTime() > Date.now()) {
+        showAdminAlert('Please enter a valid delivery date and time not in the future.', 'Invalid Time', 'error');
+        return;
+    }
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/admin/orders/${encodeURIComponent(order.id)}/instant-delivery`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...getAuthHeader()
+            },
+            body: JSON.stringify({ deliveredAt: parsed.toISOString() })
+        });
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || 'Could not record delivery');
+        }
+        showAdminAlert(`Instant delivery recorded for order ${order.id}.`, 'Delivery Confirmed', 'success');
+        await loadOrders(true);
+        if (typeof onDone === 'function') await onDone();
+    } catch (err) {
+        showAdminAlert(err.message || 'Could not record delivery', 'Error', 'error');
+    } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+    }
+}
+
 function renderSingleOrderRow(o, body) {
     const tr = document.createElement('tr');
     const date = new Date(o.createdAt).toLocaleDateString();
@@ -1082,7 +1142,7 @@ function renderSingleOrderRow(o, body) {
     // Status label style
     let badgeBg = '#ffe0b2';
     let badgeColor = '#e65100';
-    if (o.status === 'shipped') {
+    if (o.status === 'shipped' || o.status === 'delivered') {
         badgeBg = '#e8f5e9';
         badgeColor = '#2e7d32';
     } else if (o.status === 'ready_for_pickup') {
@@ -1190,6 +1250,22 @@ function renderSingleOrderRow(o, body) {
         const error = document.createElement('div');
         error.textContent = o.dispatchError;
         tdTracking.appendChild(error);
+    }
+    if (o.deliveredAt) {
+        const deliveredEl = document.createElement('small');
+        deliveredEl.style.display = 'block';
+        deliveredEl.style.color = '#1b5e20';
+        deliveredEl.textContent = `Delivered: ${new Date(o.deliveredAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })} IST`;
+        tdTracking.appendChild(deliveredEl);
+    }
+    if (currentUserRole === 'admin' && isInstantDeliveryConfirmEligible(o)) {
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = 'btn-sm';
+        confirmBtn.style.marginTop = '6px';
+        confirmBtn.textContent = o.status === 'delivered' ? 'Update delivery time' : 'Confirm instant delivery';
+        confirmBtn.addEventListener('click', () => confirmInstantDeliveryOrder(o, confirmBtn));
+        tdTracking.appendChild(confirmBtn);
     }
     if (currentUserRole === 'admin' && needsDispatchReview) {
         const review = document.createElement('button');
@@ -2781,7 +2857,7 @@ function displayPickupOrderDetails(order) {
 
     let badgeBg = '#ffe0b2';
     let badgeColor = '#e65100';
-    if (order.status === 'picked_up' || order.status === 'COLLECTED') {
+    if (order.status === 'picked_up' || order.status === 'COLLECTED' || order.status === 'delivered') {
         badgeBg = '#e8f5e9';
         badgeColor = '#2e7d32';
     } else if (order.status === 'ready_for_pickup' || order.status === 'READY_FOR_PICKUP') {
@@ -2822,6 +2898,27 @@ function displayPickupOrderDetails(order) {
         infoMsg.style.cssText = 'padding: 0.8rem; background: #e8f5e9; border: 1px solid #c8e6c9; color: #2e7d32; border-radius: 8px; font-weight: 500; font-size: 0.9rem; flex: 1; text-align: center;';
         infoMsg.innerText = '✓ Order is already Picked Up & Fulfilled.';
         actions.appendChild(infoMsg);
+    } else if (order.checkoutType === 'hyderabad_instant') {
+        if (order.deliveredAt) {
+            const infoMsg = document.createElement('div');
+            infoMsg.style.cssText = 'padding: 0.8rem; background: #e8f5e9; border: 1px solid #c8e6c9; color: #2e7d32; border-radius: 8px; font-weight: 500; font-size: 0.9rem; flex: 1; text-align: center;';
+            infoMsg.textContent = `✓ Instant delivery confirmed (${new Date(order.deliveredAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })} IST).`;
+            actions.appendChild(infoMsg);
+        }
+        if (currentUserRole === 'admin' && isInstantDeliveryConfirmEligible(order)) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-primary';
+            btn.style.cssText = 'padding: 0.85rem 1.5rem; border-radius: 8px; font-weight: 600; flex: 1;';
+            btn.textContent = order.status === 'delivered' ? 'Update Instant Delivery Time' : 'Confirm Instant Delivery';
+            btn.onclick = () => confirmInstantDeliveryOrder(order, btn, () => searchPickupOrder(order.id));
+            actions.appendChild(btn);
+        } else if (!order.deliveredAt) {
+            const warnMsg = document.createElement('div');
+            warnMsg.style.cssText = 'padding: 0.8rem; background: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 8px; font-size: 0.9rem; flex: 1;';
+            warnMsg.textContent = `${coTypeLabel} order. Verify dispatch details in Orders & Fulfillment.`;
+            actions.appendChild(warnMsg);
+        }
     } else if (isHomeDelivery || (order.checkoutType !== 'pickup' && order.fulfilmentType !== 'PREORDER_STORE_PICKUP')) {
         const warnMsg = document.createElement('div');
         warnMsg.style.cssText = 'padding: 0.8rem; background: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 8px; font-size: 0.9rem; flex: 1;';

@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 import apiClient from '../utils/apiClient';
-import { fallbackProducts } from '../data/config';
 import { getOptimizedImageUrl } from '../utils/imageHelper';
 
 const CartContext = createContext({
@@ -21,17 +20,14 @@ const CartContext = createContext({
 // Helper to ensure cart items always have an image, name, and safe numeric price
 const enrichCartItem = (item) => {
     if (!item) return item;
-    const found = fallbackProducts.find(p => p.id === String(item.id));
-    const rawPrice = item.price !== undefined && item.price !== null ? item.price : (found ? found.price : 549);
-    const safePrice = Number(rawPrice) > 0 ? Number(rawPrice) : 549;
     return {
         ...item,
-        id: String(item.id || item.productId || 'p_Pi_88000'),
-        name: item.name || item.title || (found ? found.name : 'Handcrafted Kurti'),
-        imageUrl: getOptimizedImageUrl(item.imageUrl || item.image_url || (found ? found.imageUrl : '/images/kurthi_peach.png')),
-        description: item.description || (found ? found.description : ''),
-        price: safePrice,
-        isPreorder: Boolean(item.isPreorder || item.is_preorder || (found && (found.isPreorder || found.is_preorder)))
+        id: String(item.id || item.productId || ''),
+        name: item.name || item.productName || item.title || 'Product',
+        imageUrl: getOptimizedImageUrl(item.imageUrl || item.image_url),
+        description: item.description || '',
+        price: Number(item.price) || 0,
+        isPreorder: Boolean(item.isPreorder || item.is_preorder)
     };
 };
 

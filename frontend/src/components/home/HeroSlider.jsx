@@ -15,39 +15,6 @@ const defaultSlides = [
         secondaryCtaText: "Discover Our Story",
         secondaryCtaLink: "/about",
         image: getOptimizedImageUrl("/images/hero_banner.png"),
-        rating: "4.9/5",
-        patrons: "Hyderabad & Pan-India",
-        badge: "100% Pure Cotton"
-    },
-    {
-        id: 2,
-        tag: "Everyday Comfort • Pure Cotton",
-        titlePrefix: "Comfortable Everyday Kurtis in ",
-        titleHighlight: "Pure Cotton",
-        desc: "Breathable, soft, and easy to wear all day. Handpicked Jaipur prints for office, college, and daily outings starting at just ₹449.",
-        primaryCtaText: "Shop All Kurtis",
-        primaryCtaLink: "/shop",
-        secondaryCtaText: "Under ₹500",
-        secondaryCtaLink: "/shop?priceRange=under-500",
-        image: getOptimizedImageUrl("/images/kurthi_peach.png"),
-        rating: "4.95/5",
-        patrons: "Customer Favorite",
-        badge: "Handpicked Prints"
-    },
-    {
-        id: 3,
-        tag: "Khajaguda Store & Online",
-        titlePrefix: "Mustard & Olive ",
-        titleHighlight: "Short Tunics",
-        desc: "Lightweight, breezy cuts made for warm days and easy pairing with pants, palazzos, or jeans. Priced honestly under ₹599.",
-        primaryCtaText: "Discover Tunics",
-        primaryCtaLink: "/shop?category=Tunic",
-        secondaryCtaText: "Get Directions",
-        secondaryCtaLink: "https://share.google/eSxLvWitpLTqdQkn3",
-        image: getOptimizedImageUrl("/images/kurthi_mint.png"),
-        rating: "4.88/5",
-        patrons: "Daily Essentials",
-        badge: "Breathable Cotton"
     }
 ];
 
@@ -87,12 +54,12 @@ const HeroSlider = ({ slides: backendSlides }) => {
 
     // Autoplay logic
     useEffect(() => {
-        if (isHovered) return;
+        if (isHovered || slides.length < 2) return;
         const timer = setInterval(() => {
             nextSlide();
         }, 5500);
         return () => clearInterval(timer);
-    }, [isHovered, nextSlide]);
+    }, [isHovered, nextSlide, slides.length]);
 
     // Touch Swipe handling for mobile devices
     const handleTouchStart = (e) => {
@@ -198,19 +165,19 @@ const HeroSlider = ({ slides: backendSlides }) => {
                                     />
                                 </div>
 
-                                <div className="hero-floating-badge">
+                                {slide.rating && <div className="hero-floating-badge">
                                     <Star size={16} fill="#E29578" color="#E29578" />
                                     <div className="hero-floating-badge-text">
                                         <strong>{slide.rating} Rating</strong>
                                         <span>{slide.patrons} • 24-48h Dispatch</span>
                                     </div>
-                                </div>
+                                </div>}
                             </div>
                         </div>
                     );
                 })}
 
-                {/* Arrow Controls */}
+                {slides.length > 1 && <>
                 <button 
                     className="hero-arrow-btn prev" 
                     onClick={(e) => { e.stopPropagation(); prevSlide(); }}
@@ -237,6 +204,7 @@ const HeroSlider = ({ slides: backendSlides }) => {
                         />
                     ))}
                 </div>
+                </>}
             </div>
         </section>
     );

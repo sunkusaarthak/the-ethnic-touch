@@ -6,7 +6,7 @@ export const R2_PUBLIC_URL = "https://pub-b60b66ffc0d446b288328de25bf9a315.r2.de
  * If it is a relative path like "./images/..." or "/images/...", it prefixes with R2_PUBLIC_URL.
  */
 export function getOptimizedImageUrl(src) {
-    if (!src) return `${R2_PUBLIC_URL}/images/kurthi_peach.png`;
+    if (!src || src === '/navbar-logo.png') return '/navbar-logo.png';
     if (typeof src !== 'string') return src;
     
     const trimmed = src.trim();

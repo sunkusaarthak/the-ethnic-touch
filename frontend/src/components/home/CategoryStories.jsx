@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { MapPin, Play } from 'lucide-react';
+import { MapPin, Play, Shirt } from 'lucide-react';
 import { getOptimizedImageUrl } from '../../utils/imageHelper';
 
 const stories = [
@@ -8,50 +8,43 @@ const stories = [
         id: 'all',
         label: 'All Kurtis',
         to: '/shop',
-        type: 'img',
-        image: getOptimizedImageUrl('/images/kurthi_7321.png')
+        type: 'img'
     },
     {
         id: 'straight',
         label: 'Straight Cut',
         to: '/shop?category=Straight Cut',
-        type: 'img',
-        image: getOptimizedImageUrl('/images/kurthi_peach.png')
+        type: 'img'
     },
     {
         id: 'tunic',
         label: 'Short Kurtis',
         to: '/shop?category=Tunic',
-        type: 'img',
-        image: getOptimizedImageUrl('/images/login_art.png')
+        type: 'img'
     },
     {
         id: 'aline',
         label: 'A-Line Kurtis',
         to: '/shop?category=A-Line',
-        type: 'img',
-        image: getOptimizedImageUrl('/images/kurthi_lavender.png')
+        type: 'img'
     },
     {
         id: 'daily',
         label: 'Daily Wear',
         to: '/shop',
-        type: 'img',
-        image: getOptimizedImageUrl('/images/kurthi_mint.png')
+        type: 'img'
     },
     {
         id: 'under500',
         label: 'Under ₹500',
         to: '/shop?priceRange=under-500',
-        type: 'img',
-        image: getOptimizedImageUrl('/images/kurthi_blue.png')
+        type: 'img'
     },
     {
         id: 'reels',
         label: 'Insta Reels',
         scrollTarget: '#reels-showcase-section',
-        type: 'reel',
-        image: getOptimizedImageUrl('/images/kurthi_7549.png')
+        type: 'reel'
     },
     {
         id: 'store',
@@ -61,7 +54,7 @@ const stories = [
     }
 ];
 
-const CategoryStories = ({ onStoryClick }) => {
+const CategoryStories = ({ onStoryClick, products = [], reels = [] }) => {
     const handleScroll = (selector, e) => {
         if (selector) {
             e.preventDefault();
@@ -76,6 +69,11 @@ const CategoryStories = ({ onStoryClick }) => {
         <section className="story-reels-section" aria-label="Visual Category Navigation">
             <div className="story-reels-scroll">
                 {stories.map(item => {
+                    const category = new URLSearchParams(item.to?.split('?')[1]).get('category');
+                    const product = products.find(p => p.imageUrl && (!category || p.category === category)
+                        && (item.id !== 'under500' || Number(p.price) < 500)
+                        && (item.id !== 'reels' || reels.some(r => String(r.product_id ?? r.productId ?? r.product?.id) === String(p.id))));
+                    if (item.type === 'reel' && !product) return null;
                     const isScrollLink = Boolean(item.scrollTarget);
                     const isExternal = Boolean(item.href);
                     
@@ -87,15 +85,15 @@ const CategoryStories = ({ onStoryClick }) => {
                                         <div className="story-store-avatar">
                                             <MapPin size={24} strokeWidth={1.8} color="#C49363" />
                                         </div>
-                                    ) : item.type === 'reel' ? (
+                                    ) : !product ? <Shirt size={24} aria-hidden /> : item.type === 'reel' ? (
                                         <>
-                                            <img src={item.image} alt={item.label} loading="lazy" />
+                                            <img src={getOptimizedImageUrl(product.imageUrl)} alt={item.label} loading="lazy" />
                                             <div className="story-play-overlay" aria-hidden="true">
                                                 <Play size={11} fill="#FFFFFF" color="#FFFFFF" style={{ marginLeft: '1px' }} />
                                             </div>
                                         </>
                                     ) : (
-                                        <img src={item.image} alt={item.label} loading="lazy" />
+                                        <img src={getOptimizedImageUrl(product.imageUrl)} alt={item.label} loading="lazy" />
                                     )}
                                 </div>
                             </div>
