@@ -259,6 +259,9 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
                                     <Link to="/profile" onClick={() => setProfileMenuOpen(false)} style={{ display: 'block', padding: '0.65rem 1rem', fontSize: '0.85rem', color: '#2D2A26', textDecoration: 'none' }}>
                                         My Profile & Orders
                                     </Link>
+                                    <Link to="/profile/try-at-home" onClick={() => setProfileMenuOpen(false)} style={{ display: 'block', padding: '0.65rem 1rem', fontSize: '0.85rem', color: '#8F5E36', textDecoration: 'none', fontWeight: 500 }}>
+                                        Try at Home & Tickets
+                                    </Link>
                                     {profileIncomplete && (
                                         <Link to="/profile?action=add_address" onClick={() => setProfileMenuOpen(false)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.65rem 1rem', fontSize: '0.85rem', color: '#d32f2f', textDecoration: 'none', background: '#FDF5F5', fontWeight: 500 }}>
                                             Add Address
@@ -463,12 +466,20 @@ const Navbar = ({ products, cartCount, wishlistCount, authUser, authLoading, onS
                                 </Link>
 
                                 {authUser ? (
-                                    <Link to="/profile" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
-                                        <div className="drawer-item-icon">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
-                                        </div>
-                                        <span className="drawer-item-label">My Profile & Orders</span>
-                                    </Link>
+                                    <>
+                                        <Link to="/profile" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
+                                            <div className="drawer-item-icon">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+                                            </div>
+                                            <span className="drawer-item-label">My Profile & Orders</span>
+                                        </Link>
+                                        <Link to="/profile/try-at-home" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
+                                            <div className="drawer-item-icon">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                                            </div>
+                                            <span className="drawer-item-label">Try at Home & Tickets</span>
+                                        </Link>
+                                    </>
                                 ) : (
                                     <Link to="/auth" onClick={() => setMobileMenuOpen(false)} className="mobile-drawer-item">
                                         <div className="drawer-item-icon">

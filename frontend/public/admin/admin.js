@@ -68,6 +68,10 @@ function initAdminApp() {
 
     initTabs();
     initMobileNav();
+    document.getElementById('tryAtHomeOrderSearch')?.addEventListener('submit', event => {
+        event.preventDefault();
+        loadTryAtHomeAdmin();
+    });
     loadDashboard();
     initProductModal(); // Build size checkboxes on load
 
@@ -907,6 +911,7 @@ async function loadTabData(target) {
     if (target === 'dashboard') loadDashboard();
     if (target === 'products') loadProducts();
     if (target === 'orders') loadOrders();
+    if (target === 'try-at-home') loadTryAtHomeAdmin();
     if (target === 'support') loadSupport();
     if (target === 'coupons') loadCoupons();
     if (target === 'reels') loadInstagramReels();
@@ -1036,6 +1041,8 @@ function renderSingleOrderRow(o, body) {
 
     if (o.checkoutType === 'pickup') {
         trackingStr = `<span style="font-family:monospace; color:#6b4c35; font-weight:600">🏪 Store Pickup</span>` + (o.paymentMethod === 'offline_qr' ? ` <span style="font-size:0.75rem; background:#fff3cd; color:#856404; padding:2px 4px; border-radius:3px;">Offline QR</span>` : ' (Online)');
+    } else if (o.paymentMethod === 'cash') {
+        trackingStr = `<span style="font-size:0.78rem; background:#fff3cd; color:#856404; padding:2px 6px; border-radius:4px; font-weight:600;">💵 Cash</span>`;
     } else if (o.checkoutType === 'hyderabad_instant') {
         trackingStr = `<div style="font-family:monospace; color:#bf7c00; font-weight:600">⚡ Hyderabad Instant</div>`;
     }
@@ -1081,6 +1088,17 @@ function renderSingleOrderRow(o, body) {
     details.setAttribute('aria-label', `More details for order ${o.id}`);
     details.addEventListener('click', () => openOrderInScanner(o.id));
     tdActions.appendChild(details);
+    if (o.tryAtHomeFeePaise > 0) {
+        const tryOrder = document.createElement('button');
+        tryOrder.type = 'button';
+        tryOrder.className = 'btn-secondary';
+        tryOrder.textContent = 'Try at Home packing';
+        tryOrder.addEventListener('click', () => {
+            document.getElementById('tryAtHomeOrderFilter').value = o.id;
+            document.querySelector('nav li[data-tab="try-at-home"]')?.click();
+        });
+        tdActions.appendChild(tryOrder);
+    }
     tr.appendChild(tdActions);
 
     const tdEmail = document.createElement('td');
@@ -1376,6 +1394,7 @@ function openEditProductModal(productId) {
     document.getElementById('p_price').value = p.price || 0;
     document.getElementById('p_orig_price').value = p.originalPrice || '';
     document.getElementById('p_stock').value = p.stock || 0;
+    document.getElementById('p_stock').dataset.tryAtHomeVersion = p.tryAtHomeStockVersion || 0;
     document.getElementById('p_image').value = p.imageUrl || '';
     document.getElementById('p_collection').value = p.collection || '';
     document.getElementById('p_sku').value = p.sku || '';
@@ -1478,6 +1497,7 @@ async function handleAddProduct(e) {
         name: document.getElementById('p_name').value.trim(),
         price: parseFloat(document.getElementById('p_price').value),
         stock: parseInt(document.getElementById('p_stock').value) || 0,
+        tryAtHomeStockVersion: isEdit ? Number(document.getElementById('p_stock').dataset.tryAtHomeVersion || 0) : 0,
         category: document.getElementById('p_category').value,
         description: document.getElementById('p_desc').value.trim(),
         imageUrl: primaryImage,
@@ -2613,7 +2633,12 @@ function displayPickupOrderDetails(order) {
         coTypeLabel = '⚡ Hyderabad Instant';
     }
     document.getElementById('poCardCheckoutType').innerText = coTypeLabel;
-    document.getElementById('poCardPaymentMethod').innerText = order.paymentMethod === 'offline_qr' ? '💳 Offline UPI QR Pass' : '🌐 Paid Online (RazorPay)';
+    document.getElementById('poCardPaymentMethod').innerText =
+        order.paymentMethod === 'offline_qr'
+            ? '💳 Offline UPI QR Pass'
+            : order.paymentMethod === 'cash'
+                ? '💵 Cash Payment'
+                : '🌐 Paid Online (RazorPay)';
     document.getElementById('poCardDate').innerText = new Date(order.createdAt).toLocaleString();
     document.getElementById('poCardAmount').innerText = `₹${order.totalAmount.toLocaleString('en-IN')}`;
 
@@ -2676,6 +2701,18 @@ function displayPickupOrderDetails(order) {
         infoMsg.style.cssText = 'padding: 0.8rem; background: #e8f5e9; border: 1px solid #c8e6c9; color: #2e7d32; border-radius: 8px; font-weight: 500; font-size: 0.9rem; flex: 1; text-align: center;';
         infoMsg.innerText = '✓ Order is already Picked Up & Fulfilled.';
         actions.appendChild(infoMsg);
+    } else if (order.paymentMethod === 'cash' && order.status === 'pending_payment') {
+        const cashBtn = document.createElement('button');
+        cashBtn.className = 'btn-primary';
+        cashBtn.style.cssText = 'padding: 0.85rem 2rem; border-radius: 8px; font-weight: 600; flex: 1; background-color: #2e7d32;';
+        cashBtn.innerText = `Confirm Cash Received (₹${Number(order.totalAmount || 0).toLocaleString('en-IN')})`;
+        cashBtn.onclick = () => confirmCashOrderPayment(order.id);
+        actions.appendChild(cashBtn);
+    } else if (order.paymentMethod === 'cash' && (order.status === 'delivered' || order.status === 'paid')) {
+        const infoMsg = document.createElement('div');
+        infoMsg.style.cssText = 'padding: 0.8rem; background: #e8f5e9; border: 1px solid #c8e6c9; color: #2e7d32; border-radius: 8px; font-weight: 500; font-size: 0.9rem; flex: 1; text-align: center;';
+        infoMsg.innerText = '✓ Cash Payment Received & Order Delivered.';
+        actions.appendChild(infoMsg);
     } else if (isHomeDelivery || (order.checkoutType !== 'pickup' && order.fulfilmentType !== 'PREORDER_STORE_PICKUP')) {
         const warnMsg = document.createElement('div');
         warnMsg.style.cssText = 'padding: 0.8rem; background: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 8px; font-size: 0.9rem; flex: 1;';
@@ -2704,6 +2741,33 @@ function displayPickupOrderDetails(order) {
     }
 
     cardEl.style.display = 'block';
+}
+
+async function confirmCashOrderPayment(orderId) {
+    const confirmed = await showAdminConfirm(`Confirm that cash has been collected for Order #${orderId}? This will mark the order delivered and award the customer's tickets.`, 'Confirm Cash Payment', 'Confirm Cash Received', 'Cancel');
+    if (!confirmed) return;
+
+    try {
+        const res = await fetch(API_BASE_URL + '/api/admin/orders/confirm-cash', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...getAuthHeader()
+            },
+            body: JSON.stringify({ orderId: orderId })
+        });
+
+        if (res.ok) {
+            showScannerMessage(`Order #${orderId} cash payment confirmed, marked delivered, and tickets awarded!`, 'green', '#f4fbf7');
+            searchPickupOrder(orderId);
+            loadOrders();
+        } else {
+            const errData = await res.json().catch(() => ({}));
+            showScannerMessage(`Failed to confirm cash payment: ${errData.error || 'Server error'}`, 'red', '#fff5f5');
+        }
+    } catch (err) {
+        showScannerMessage(`Network error: ${err.message}`, 'red', '#fff5f5');
+    }
 }
 
 async function confirmStorePickup(orderId) {

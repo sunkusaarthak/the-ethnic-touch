@@ -5,8 +5,10 @@ import { API_BASE_URL } from '../data/config';
 import ShippingTimeline from '../components/ShippingTimeline';
 import { fetchWithAuth } from '../utils/apiClient';
 import { cartSaleSavings, useSale } from '../context/SaleContext';
-import { Loader2 } from 'lucide-react';
+import { ArrowLeft, Banknote, CheckCircle2, CreditCard, Home, Loader2, Lock, Mail, MapPin, ShieldCheck, ShoppingBag, Store, Truck, Zap } from 'lucide-react';
 import { formatError } from '../utils/errors';
+import TryAtHomeCheckoutSection from '../components/TryAtHomeCheckoutSection';
+import './Checkout.css';
 
 const showAlert = (message, title = "Notice", type = "warning") => {
     if (window.customAlert) {
@@ -16,8 +18,20 @@ const showAlert = (message, title = "Notice", type = "warning") => {
     }
 };
 
-const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfileIncomplete, isPreorder: isPreorderProp = false }) => {
-    const isPreorder = isPreorderProp || (cart && cart.some(item => !!item.isPreorder)) || (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preorder') === 'true');
+const Checkout = ({ cart, discount, clearCart, updateQuantity, removeFromCart, authUser, authLoading, setProfileIncomplete, isPreorder: isPreorderProp = false }) => {
+    const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams('');
+    const isConfirmMode = searchParams.get('mode') === 'try-at-home-confirm';
+    const confirmItemIdsParam = searchParams.get('items') || '';
+    const confirmItemIds = confirmItemIdsParam
+        .split(',')
+        .map(s => Number(s.trim()))
+        .filter(n => Number.isInteger(n) && n > 0);
+    const [checkoutMode, setCheckoutMode] = useState(isConfirmMode ? 'confirm' : 'normal'); // 'normal' | 'try_at_home' | 'confirm'
+    const [tryAtHomeSelectedItems, setTryAtHomeSelectedItems] = useState([]);
+    const [confirmPreview, setConfirmPreview] = useState(null);
+    const [confirmLoading, setConfirmLoading] = useState(isConfirmMode);
+    const [confirmError, setConfirmError] = useState('');
+    const isPreorder = !isConfirmMode && (isPreorderProp || (cart && cart.some(item => !!item.isPreorder)) || searchParams.get('preorder') === 'true');
     const [email, setEmail] = useState('');
     const [addresses, setAddresses] = useState([]);
     const [selectedAddressID, setSelectedAddressID] = useState(null);
@@ -25,6 +39,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     const [preorderFulfilment, setPreorderFulfilment] = useState('HOME_DELIVERY'); // 'HOME_DELIVERY' | 'STORE_PICKUP'
     const [preorderPickupConfig, setPreorderPickupConfig] = useState(null); // 'delivery' | 'pickup' | 'hyderabad_instant'
     const [paymentMethod, setPaymentMethod] = useState('online'); // 'online' | 'offline_qr'
+    const [confirmPaymentMethod, setConfirmPaymentMethod] = useState('online'); // 'online' | 'cash'
     const [shippingForm, setShippingForm] = useState({
         fullName: '',
         phone: '',
@@ -117,28 +132,94 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
         if (paymentCompleteRef.current) return;
         if (authLoading) return; // Wait for Firebase session restoration on page refresh
         if (!authUser) {
-            navigate('/auth?redirect=/checkout');
+            navigate(`/auth?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`);
             return;
         }
+        if (isConfirmMode) return;
         if (!cart || cart.length === 0) {
             navigate('/cart');
         }
-    }, [cart, authUser, authLoading, navigate]);
+    }, [cart, authUser, authLoading, navigate, isConfirmMode]);
 
-    const subtotal = (cart || []).reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0);
+    useEffect(() => {
+        if (!isConfirmMode || !authUser || authLoading) return;
+        if (confirmItemIds.length === 0) {
+            setConfirmError('No Try at Home items selected.');
+            setConfirmLoading(false);
+            return;
+        }
+        let cancelled = false;
+        setConfirmLoading(true);
+        setConfirmError('');
+        fetchWithAuth('/api/try-at-home/confirm-preview', {
+            method: 'POST',
+            body: JSON.stringify({ itemIds: confirmItemIds })
+        })
+            .then(async res => {
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Could not load selected Try at Home items.');
+                if (!cancelled) setConfirmPreview(data);
+            })
+            .catch(err => {
+                if (!cancelled) setConfirmError(err.message || 'Could not load selected Try at Home items.');
+            })
+            .finally(() => {
+                if (!cancelled) setConfirmLoading(false);
+            });
+        return () => { cancelled = true; };
+    }, [isConfirmMode, confirmItemIdsParam, authUser, authLoading]);
+
+    const handleTryAtHomeBooked = (bookedItems) => {
+        paymentCompleteRef.current = true;
+        if (Array.isArray(bookedItems) && bookedItems.length > 0 && (updateQuantity || removeFromCart)) {
+            bookedItems.forEach((booked) => {
+                const match = (cart || []).find(
+                    c => String(c.id) === String(booked.productId) && String(c.size || '') === String(booked.size || '')
+                );
+                if (!match) return;
+                const remaining = (match.quantity || 1) - (booked.quantity || 1);
+                if (remaining > 0 && updateQuantity) {
+                    updateQuantity(match.id, match.size, remaining);
+                } else if (removeFromCart) {
+                    removeFromCart(match.id, match.size);
+                }
+            });
+        }
+        navigate('/profile/try-at-home', {
+            state: { message: 'Try at Home booked successfully! Your ticket has been applied (₹0 due today).' }
+        });
+    };
+
+    const effectiveCart = isConfirmMode
+        ? (confirmPreview?.items || []).map(it => ({
+            id: it.productId,
+            name: it.name,
+            price: it.originalPrice > 0 ? it.originalPrice : it.price,
+            quantity: 1,
+            size: it.size,
+            imageUrl: it.imageUrl,
+            isPreorder: false
+        }))
+        : checkoutMode === 'try_at_home'
+            ? tryAtHomeSelectedItems
+            : (cart || []);
+    const confirmHasOutOfStock = isConfirmMode && Boolean((confirmPreview?.items || []).some(it => it.inStock === false));
+    const subtotal = effectiveCart.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0);
     const { sale, catalog } = useSale();
-    const saleAmount = cartSaleSavings(cart, catalog, sale);
+    const saleAmount = isConfirmMode
+        ? Math.round((confirmPreview?.items || []).reduce((sum, it) => sum + (it.originalPrice > it.price ? (it.originalPrice - it.price) : 0), 0) * 100) / 100
+        : cartSaleSavings(cart, catalog, sale);
     const couponAmount = discount?.amt || 0;
     const saleWins = saleAmount > 0 && saleAmount >= couponAmount;
     const netPaise = Math.round((subtotal - Math.max(saleAmount, couponAmount)) * 100);
     const activeAddr = authUser && addresses.length > 0 ? addresses.find(a => a.id === selectedAddressID) : null;
-    const deliveryType = isPreorder ? (preorderFulfilment === 'HOME_DELIVERY' ? 'delivery' : 'pickup') : checkoutType;
-    const needsQuote = deliveryType !== 'pickup';
+    const deliveryType = isConfirmMode ? 'delivery' : isPreorder ? (preorderFulfilment === 'HOME_DELIVERY' ? 'delivery' : 'pickup') : checkoutType;
+    const needsQuote = !isConfirmMode && deliveryType !== 'pickup';
     const pin = (activeAddr?.zipCode || '').trim();
     const city = (activeAddr?.city || '').trim().toLowerCase();
     const isInstantDeliveryBlocked = deliveryType === 'hyderabad_instant' && activeAddr &&
         (!(city === 'hyderabad' || city === 'secunderabad') || !/^500\d{3}$/.test(pin));
-    const cartSize = (cart || []).reduce((sum, item) => sum + (item.quantity || 1), 0);
+    const cartSize = effectiveCart.reduce((sum, item) => sum + (item.quantity || 1), 0);
     const quoteQuery = needsQuote && activeAddr && !isInstantDeliveryBlocked && cartSize > 0
         ? new URLSearchParams({ checkout_type: deliveryType, pincode: pin, city, cart_size: cartSize, net_paise: netPaise }).toString()
         : '';
@@ -146,8 +227,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     const shippingLoading = Boolean(quoteQuery && !activeQuote);
     const applicableShipping = activeQuote?.status === 'ready' ? activeQuote.chargePaise / 100 : 0;
     const finalTotal = netPaise / 100 + applicableShipping;
-    const reviewKey = JSON.stringify([cart, discount?.code, selectedAddressID, deliveryType,
-        paymentMethod, preorderFulfilment, sale?.endsAt, quoteQuery, applicableShipping]);
+    const reviewKey = JSON.stringify([effectiveCart, discount?.code, selectedAddressID, deliveryType,
+        paymentMethod, preorderFulfilment, sale?.endsAt, quoteQuery, applicableShipping, confirmItemIdsParam]);
     const [reviewedPrice, setReviewedPrice] = useState(null);
     const reviewedTotal = reviewedPrice?.key === reviewKey ? reviewedPrice.totalPaise / 100 : null;
 
@@ -248,10 +329,27 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
         if (!email || !authUser.emailVerified) {
             return showAlert('Verify your account email before placing an order.', 'Verified email required', 'warning');
         }
+        if (isConfirmMode && (!confirmPreview || confirmPreview.items.length === 0)) {
+            return showAlert('Select delivered Try at Home items from your Try at Home page first.', 'Try at Home', 'warning');
+        }
         if (needsQuote && activeQuote?.status !== 'ready') return;
 
         let order = {};
-        if (isPreorder) {
+        if (isConfirmMode) {
+            order = {
+                customerEmail: email,
+                couponCode: discount?.code || '',
+                tryAtHomeItemIds: confirmPreview.items.map(it => it.itemId),
+                checkoutType: 'delivery',
+                paymentMethod: confirmPaymentMethod,
+                shippingName: activeAddr?.fullName || confirmPreview.shippingName || authUser?.displayName || 'Customer',
+                shippingPhone: activeAddr?.phone || confirmPreview.shippingPhone || '',
+                shippingAddress: activeAddr?.addressLine || confirmPreview.shippingAddress || '',
+                shippingCity: activeAddr?.city || confirmPreview.shippingCity || 'Hyderabad',
+                shippingState: activeAddr?.state || confirmPreview.shippingState || 'Telangana',
+                shippingZipCode: activeAddr?.zipCode || confirmPreview.shippingZIPCode || ''
+            };
+        } else if (isPreorder) {
             if (preorderFulfilment === 'STORE_PICKUP') {
                 order = {
                     customerEmail: email,
@@ -355,17 +453,41 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
             order.expectedTotalPaise = Math.round((reviewedTotal ?? finalTotal) * 100);
             const res = await fetchWithAuth('/api/orders', {
                 method: 'POST',
-                body: JSON.stringify(order)
+                body: JSON.stringify(order),
+                ...(isConfirmMode ? { timeout: 26000 } : {})
             });
 
             if (!res.ok) {
                 const errData = await res.json();
+                if (isConfirmMode && res.status === 409 && Number.isSafeInteger(errData.totalPaise)) {
+                    setReviewedPrice({ key: reviewKey, totalPaise: errData.totalPaise });
+                }
                 showAlert(errData.error || 'Failed to create order', 'Order Error', 'error');
                 setOrdering(false);
                 return;
             }
 
             const data = await res.json();
+            if (data.checkoutUrl === 'existing') {
+                navigate('/checkout-success?orderId=' + encodeURIComponent(data.orderId));
+                return;
+            }
+
+            // Handle Cash Payment for Try at Home Confirmation
+            if (data.paymentMethod === 'cash') {
+                paymentCompleteRef.current = true;
+                navigate('/checkout-success?orderId=' + encodeURIComponent(data.orderId), {
+                    state: {
+                        orderId: data.orderId,
+                        checkoutType: 'delivery',
+                        paymentMethod: 'cash',
+                        amount: data.amount,
+                        isPreorder: false,
+                        fulfilmentType: ''
+                    }
+                });
+                return;
+            }
 
             // Handle Offline Store Pickup QR Code
             if (data.paymentMethod === 'offline_qr') {
@@ -400,7 +522,11 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                         order_id: data.razorpayOrderId,
                         name: "The Ethnic Touch",
                         description: `Store Order #${data.orderId}`,
-                        prefill: { email: email },
+                        prefill: {
+                            name: order.shippingName || authUser?.displayName || '',
+                            email: email,
+                            contact: (order.shippingPhone || authUser?.phone || '').replace(/[^\d+]/g, '')
+                        },
                         theme: { color: "#B97A66" },
                         handler: async function (response) {
                             paymentCompleteRef.current = true;
@@ -419,7 +545,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
 
                                 if (verifyRes.ok) {
                                     const verifyData = await verifyRes.json();
-                                    if (verifyData.status !== 'payment_review') clearCart();
+                                    if (!isConfirmMode && verifyData.status !== 'payment_review') clearCart();
                                     const effectiveCheckoutType = isPreorder
                                         ? (preorderFulfilment === 'STORE_PICKUP' ? 'pickup' : 'delivery')
                                         : (verifyData.checkoutType || checkoutType);
@@ -457,6 +583,7 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                             }
                         },
                         modal: {
+                            backdropclose: false,
                             ondismiss: function () {
                                 setOrdering(false);
                                 if (data && data.orderId && !paymentCompleteRef.current) {
@@ -507,20 +634,106 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
     }
 
     return (
-        <div className="checkout-page-container" style={{ padding: '1.25rem 5% 3rem', maxWidth: '1150px', margin: '0 auto', minHeight: '75vh' }}>
-            <a
-                href="#"
-                onClick={handleBackClick}
-                className="checkout-back-link"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '1rem', color: 'var(--color-text-light)', textDecoration: 'none', fontSize: 'var(--font-size-sm)', fontWeight: '500' }}
-            >
-                &larr; Back
-            </a>
-            <h1 className="page-title">Checkout</h1>
+        <div className="checkout-page-container et-checkout">
+            <div className="et-checkout-topbar">
+                <a href="#" onClick={handleBackClick} className="et-checkout-back">
+                    <ArrowLeft size={16} /> Back to {isConfirmMode ? 'Try at Home' : 'Cart'}
+                </a>
+                <span className="et-checkout-trust">
+                    <Lock size={13} /> 100% Secure Checkout
+                </span>
+            </div>
 
-            <div className="desktop-split-layout checkout-layout" style={{ gap: '1.25rem' }}>
+            <header className="et-checkout-header">
+                <div>
+                    <h1 className="et-checkout-title">
+                        {isConfirmMode ? 'Confirm Try at Home Order' : 'Checkout'}
+                    </h1>
+                    <p className="et-checkout-subtitle">
+                        {isConfirmMode
+                            ? 'Review your selected kurtis — ₹0 shipping, live prices & coupons apply.'
+                            : isPreorder
+                                ? 'Reserve your handcrafted preorder piece below.'
+                                : 'Choose Normal Checkout or try up to 2 kurtis at home for ₹0.'}
+                    </p>
+                </div>
+            </header>
+
+            {/* Two-option mode selector for standard non-preorder carts */}
+            {!isConfirmMode && !isPreorder && (
+                <div className="et-mode-grid" role="group" aria-label="Checkout mode">
+                    <button
+                        type="button"
+                        onClick={() => setCheckoutMode('normal')}
+                        className={`et-mode-card ${checkoutMode === 'normal' ? 'is-active' : ''}`}
+                    >
+                        <div className="et-mode-icon"><ShoppingBag size={20} /></div>
+                        <div className="et-mode-body">
+                            <div className="et-mode-title-row">
+                                <span className="et-mode-title">Normal Checkout</span>
+                                <span className="et-mode-pill">+1 Ticket</span>
+                            </div>
+                            <div className="et-mode-desc">
+                                Pay &amp; get delivery or store pickup. Automatically earns 1 free Try-on ticket!
+                            </div>
+                        </div>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setCheckoutMode('try_at_home')}
+                        className={`et-mode-card ${checkoutMode === 'try_at_home' ? 'is-active' : ''}`}
+                    >
+                        <div className="et-mode-icon"><Home size={18} /></div>
+                        <div className="et-mode-body">
+                            <div className="et-mode-title-row">
+                                <span className="et-mode-title">Try at Home</span>
+                                <span className="et-mode-pill is-free">Free · ₹0</span>
+                            </div>
+                            <div className="et-mode-desc">
+                                Uses 1 Try-on ticket · Try up to 2 kurtis at home for 48 hours before paying.
+                            </div>
+                        </div>
+                    </button>
+                </div>
+            )}
+
+            {isConfirmMode && confirmLoading && (
+                <div className="et-card" style={{ marginBottom: '1.25rem', color: '#6C6863' }}>
+                    Loading your selected Try at Home kurtis…
+                </div>
+            )}
+            {isConfirmMode && confirmError && (
+                <div className="et-warn-box" style={{ marginBottom: '1.25rem' }}>
+                    <span>
+                        {confirmError}{' '}
+                        <Link to="/profile/try-at-home" style={{ color: '#8F5E36', fontWeight: 700, textDecoration: 'underline' }}>
+                            Back to Try at Home
+                        </Link>
+                    </span>
+                </div>
+            )}
+
+            <div className="et-checkout-grid">
                 {/* Left Column: Delivery & Shipping Forms */}
-                <div style={{ flex: 1, minWidth: '280px' }}>
+                <div className="et-checkout-main">
+
+                    {checkoutMode === 'try_at_home' && !isConfirmMode && !isPreorder && (
+                        <TryAtHomeCheckoutSection
+                            cart={cart || []}
+                            authUser={authUser}
+                            addresses={addresses}
+                            selectedAddressID={selectedAddressID}
+                            onSelectAddress={setSelectedAddressID}
+                            onOpenAddAddress={() => {
+                                setCheckoutMode('normal');
+                                setShowNewAddressForm(true);
+                            }}
+                            onBooked={handleTryAtHomeBooked}
+                            onSwitchToNormal={() => setCheckoutMode('normal')}
+                            onSelectionChange={setTryAtHomeSelectedItems}
+                        />
+                    )}
 
                     {/* Preorder Fulfilment Selector (Home Delivery vs Store Pickup) */}
                     {isPreorder && (
@@ -621,138 +834,113 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                     )}
 
                     {/* Regular Delivery Methods Selector */}
-                    {!isPreorder && (
-                        <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: '1fr 1fr 1fr',
-                            gap: '8px',
-                            marginBottom: '1.25rem',
-                        }}>
-                            <button
-                                onClick={() => {
-                                    if (checkoutConfig.standard_delivery_enabled) {
-                                        setCheckoutType('delivery');
-                                        setPaymentMethod('online');
-                                    }
-                                }}
-                                style={{
-                                    padding: '8px 6px',
-                                    borderRadius: '8px',
-                                    border: '1.5px solid',
-                                    borderColor: checkoutType === 'delivery' ? '#D4A373' : '#E6E4E0',
-                                    background: checkoutType === 'delivery' ? '#FAF3ED' : '#fff',
-                                    color: checkoutType === 'delivery' ? '#8F5E36' : '#5C5854',
-                                    fontWeight: '600',
-                                    fontSize: '0.78rem',
-                                    cursor: checkoutConfig.standard_delivery_enabled ? 'pointer' : 'not-allowed',
-                                    opacity: checkoutConfig.standard_delivery_enabled ? 1 : 0.4,
-                                    transition: 'all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1)',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    boxShadow: checkoutType === 'delivery' ? '0 4px 10px rgba(212,163,115,0.12)' : 'none',
-                                    outline: 'none',
-                                    position: 'relative'
-                                }}
-                            >
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <rect x="1" y="3" width="15" height="13" rx="2" ry="2" />
-                                    <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
-                                    <circle cx="5.5" cy="18.5" r="2.5" />
-                                    <circle cx="18.5" cy="18.5" r="2.5" />
-                                </svg>
-                                <span style={{ fontFamily: 'Inter, sans-serif', letterSpacing: '-0.01em' }}>Standard Delivery</span>
-                                {!checkoutConfig.standard_delivery_enabled && <span style={{ fontSize: '0.6rem', color: 'red', position: 'absolute', bottom: '-15px' }}>Unavailable</span>}
-                            </button>
-
-                            {(checkoutConfig.store_pickup_prepay_enabled || checkoutConfig.store_pickup_pay_in_store_enabled) && (
+                    {!isPreorder && !isConfirmMode && checkoutMode === 'normal' && (
+                        <div className="et-card">
+                            <div className="et-card-header">
+                                <h3 className="et-card-title">
+                                    <span className="et-step-num">1</span> Choose Delivery Method
+                                </h3>
+                            </div>
+                            <div className="et-delivery-grid">
                                 <button
+                                    type="button"
+                                    disabled={!checkoutConfig.standard_delivery_enabled}
                                     onClick={() => {
-                                        setCheckoutType('pickup');
-                                        if (checkoutConfig.store_pickup_prepay_enabled) setPaymentMethod('online');
-                                        else if (checkoutConfig.store_pickup_pay_in_store_enabled) setPaymentMethod('offline_qr');
+                                        if (checkoutConfig.standard_delivery_enabled) {
+                                            setCheckoutType('delivery');
+                                            setPaymentMethod('online');
+                                        }
                                     }}
-                                    style={{
-                                        padding: '8px 6px',
-                                        borderRadius: '8px',
-                                        border: '1.5px solid',
-                                        borderColor: checkoutType === 'pickup' ? '#D4A373' : '#E6E4E0',
-                                        background: checkoutType === 'pickup' ? '#FAF3ED' : '#fff',
-                                        color: checkoutType === 'pickup' ? '#8F5E36' : '#5C5854',
-                                        fontWeight: '600',
-                                        fontSize: '0.78rem',
-                                        cursor: 'pointer',
-                                        transition: 'all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1)',
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                        boxShadow: checkoutType === 'pickup' ? '0 4px 10px rgba(212,163,115,0.12)' : 'none',
-                                        outline: 'none'
-                                    }}
+                                    className={`et-delivery-btn ${checkoutType === 'delivery' ? 'is-active' : ''}`}
                                 >
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                                        <polyline points="9 22 9 12 15 12 15 22" />
-                                    </svg>
-                                    <span style={{ fontFamily: 'Inter, sans-serif', letterSpacing: '-0.01em' }}>Store Pickup</span>
+                                    <Truck size={20} />
+                                    <span className="et-delivery-btn-label">Standard Delivery</span>
+                                    <span className="et-delivery-btn-eta">
+                                        {checkoutConfig.standard_delivery_enabled ? '3–5 business days' : 'Unavailable'}
+                                    </span>
                                 </button>
+
+                                {(checkoutConfig.store_pickup_prepay_enabled || checkoutConfig.store_pickup_pay_in_store_enabled) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setCheckoutType('pickup');
+                                            if (checkoutConfig.store_pickup_prepay_enabled) setPaymentMethod('online');
+                                            else if (checkoutConfig.store_pickup_pay_in_store_enabled) setPaymentMethod('offline_qr');
+                                        }}
+                                        className={`et-delivery-btn ${checkoutType === 'pickup' ? 'is-active' : ''}`}
+                                    >
+                                        <Store size={20} />
+                                        <span className="et-delivery-btn-label">Store Pickup</span>
+                                        <span className="et-delivery-btn-eta">Khajaguda · Free</span>
+                                    </button>
+                                )}
+
+                                <button
+                                    type="button"
+                                    disabled={!checkoutConfig.hyderabad_instant_enabled}
+                                    onClick={() => {
+                                        if (checkoutConfig.hyderabad_instant_enabled) {
+                                            setCheckoutType('hyderabad_instant');
+                                            setPaymentMethod('online');
+                                        }
+                                    }}
+                                    className={`et-delivery-btn ${checkoutType === 'hyderabad_instant' ? 'is-active' : ''}`}
+                                >
+                                    <Zap size={20} />
+                                    <span className="et-delivery-btn-label">Hyderabad Instant</span>
+                                    <span className="et-delivery-btn-eta">
+                                        {checkoutConfig.hyderabad_instant_enabled ? '2–4 hrs courier' : 'Unavailable'}
+                                    </span>
+                                </button>
+                            </div>
+
+                            {checkoutType === 'delivery' && (
+                                <div className="et-info-banner">
+                                    <Truck size={18} color="#8F5E36" style={{ flexShrink: 0 }} />
+                                    <div>
+                                        <strong>Standard Shipping:</strong> Dispatched via express post (Delhivery / BlueDart). Expected delivery in <strong>3–5 business days</strong> nationwide.
+                                    </div>
+                                </div>
                             )}
 
-                            <button
-                                onClick={() => {
-                                    if (checkoutConfig.hyderabad_instant_enabled) {
-                                        setCheckoutType('hyderabad_instant');
-                                        setPaymentMethod('online');
-                                    }
-                                }}
-                                style={{
-                                    padding: '8px 6px',
-                                    borderRadius: '8px',
-                                    border: '1.5px solid',
-                                    borderColor: checkoutType === 'hyderabad_instant' ? '#D4A373' : '#E6E4E0',
-                                    background: checkoutType === 'hyderabad_instant' ? '#FAF3ED' : '#fff',
-                                    color: checkoutType === 'hyderabad_instant' ? '#8F5E36' : '#5C5854',
-                                    fontWeight: '600',
-                                    fontSize: '0.78rem',
-                                    cursor: checkoutConfig.hyderabad_instant_enabled ? 'pointer' : 'not-allowed',
-                                    opacity: checkoutConfig.hyderabad_instant_enabled ? 1 : 0.4,
-                                    transition: 'all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1)',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    boxShadow: checkoutType === 'hyderabad_instant' ? '0 6px 15px rgba(212,163,115,0.15)' : 'none',
-                                    outline: 'none',
-                                    position: 'relative'
-                                }}
-                            >
-                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                                </svg>
-                                <span style={{ fontFamily: 'Inter, sans-serif', letterSpacing: '-0.01em' }}>Hyderabad Instant</span>
-                                {!checkoutConfig.hyderabad_instant_enabled && <span style={{ fontSize: '0.6rem', color: 'red', position: 'absolute', bottom: '-15px' }}>Unavailable</span>}
-                            </button>
+                            {checkoutType === 'hyderabad_instant' && (
+                                <div className="et-info-banner is-instant">
+                                    <Zap size={18} color="#8F5E36" style={{ flexShrink: 0 }} />
+                                    <div>
+                                        <strong>Local Instant Courier:</strong> Delivered within <strong>2–4 hours</strong> via Uber/Rapido directly from our Khajaguda boutique.
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 
-                    <div style={{ marginBottom: '1.25rem' }}>
-                        <label style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.78rem', color: '#555' }}>Order email</label>
-                        <input
-                            type="email"
-                            className="checkout-email-input"
-                            value={email}
-                            readOnly
-                            placeholder="you@example.com"
-                            style={{ border: '1px solid #ddd', borderRadius: '8px', width: '100%', fontSize: '0.75rem', height: '34px', padding: '0.35rem 0.65rem' }}
-                            disabled={ordering}
-                            required
-                        />
+                    <div className="et-card">
+                        <div className="et-card-header" style={{ marginBottom: '0.65rem' }}>
+                            <h3 className="et-card-title">
+                                <Mail size={16} color="#8F5E36" /> Order Confirmation Email
+                            </h3>
+                            {authUser?.emailVerified && (
+                                <span className="et-verified-chip">
+                                    <CheckCircle2 size={12} /> Verified
+                                </span>
+                            )}
+                        </div>
+                        <div className="et-email-row">
+                            <input
+                                type="email"
+                                className="checkout-email-input"
+                                value={email}
+                                readOnly
+                                placeholder="you@example.com"
+                                disabled={ordering}
+                                required
+                            />
+                        </div>
                     </div>
 
                     {/* Store Pickup Details UI */}
-                    {!isPreorder && checkoutType === 'pickup' && (
+                    {!isPreorder && !isConfirmMode && checkoutMode === 'normal' && checkoutType === 'pickup' && (
                         <div style={{ marginBottom: '2.5rem' }}>
                             <div style={{
                                 background: '#FAF3ED',
@@ -856,60 +1044,16 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                         </div>
                     )}
 
-                    {/* Standard Delivery Mode Info Banner */}
-                    {!isPreorder && checkoutType === 'delivery' && (
-                        <div style={{
-                            background: '#F9FAF9',
-                            border: '1px solid #E6E6E6',
-                            borderRadius: '12px',
-                            padding: '1.2rem',
-                            marginBottom: '2rem',
-                            fontSize: '0.88rem',
-                            color: '#555',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '14px'
-                        }}>
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#555', flexShrink: 0 }}>
-                                <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
-                                <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-                            </svg>
-                            <div>
-                                <strong>Standard Shipping Details:</strong> Dispatched via premium express post (Delhivery/BlueDart). Expected delivery within <strong>3-5 business days</strong> nationwide.
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Hyderabad Instant Courier Mode Info Banner */}
-                    {!isPreorder && checkoutType === 'hyderabad_instant' && (
-                        <div style={{
-                            background: '#FFF9F2',
-                            border: '1px solid #FFE9D1',
-                            borderRadius: '12px',
-                            padding: '1.2rem',
-                            marginBottom: '2rem',
-                            fontSize: '0.88rem',
-                            color: '#8F5E36',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '14px'
-                        }}>
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#8F5E36', flexShrink: 0 }}>
-                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                            </svg>
-                            <div>
-                                <strong>Local courier dispatch:</strong> Delivered within <strong>2-4 hours</strong> via instant courier (Uber/Rapido) direct from Khajaguda store.
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Address Selector list (Hidden for Store Pickup) */}
-                    {((!isPreorder && checkoutType !== 'pickup') || (isPreorder && preorderFulfilment === 'HOME_DELIVERY')) && (
-                        <div style={{ marginBottom: '2rem' }}>
-                            <div style={{ display: 'flex', justifycontent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-                                <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#333' }}>Select Shipping Address *</h3>
+                    {/* Address Selector list (Hidden for Store Pickup and Try at Home booking mode) */}
+                    {checkoutMode !== 'try_at_home' && ((!isPreorder && checkoutType !== 'pickup') || (isPreorder && preorderFulfilment === 'HOME_DELIVERY')) && (
+                        <div className="et-card">
+                            <div className="et-card-header">
+                                <h3 className="et-card-title">
+                                    <span className="et-step-num">{isConfirmMode ? '1' : '2'}</span>
+                                    <MapPin size={16} color="#8F5E36" /> Shipping Address
+                                </h3>
                                 {authUser && (
-                                    <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => {
+                                    <button className="btn btn-secondary" style={{ padding: '0.4rem 0.9rem', fontSize: '0.78rem', borderRadius: '999px' }} onClick={() => {
                                         setShippingForm({ fullName: '', phone: '', addressLine: '', city: '', state: '', zipCode: '' });
                                         setShowNewAddressForm(prev => !prev);
                                         setAddressMessage('');
@@ -922,8 +1066,8 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                             {addressMessage && <div className="profile-message error" style={{ marginBottom: '1rem' }}>{addressMessage}</div>}
 
                             {showNewAddressForm && (
-                                <form onSubmit={handleAddAddress} style={{ background: '#FAF9F6', border: '1.5px solid #E6E4E0', padding: '1.8rem', borderRadius: '12px', marginBottom: '2rem' }}>
-                                    <h4 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1.2rem', color: '#2D2A26' }}>New Shipping Address</h4>
+                                <form onSubmit={handleAddAddress} style={{ background: '#FAF8F5', border: '1px solid #E6DDD2', padding: '1rem', borderRadius: '10px', marginBottom: '0.85rem' }}>
+                                    <h4 style={{ fontSize: '0.88rem', fontWeight: 600, margin: '0 0 0.75rem', color: '#2D2A26' }}>New Shipping Address</h4>
                                     <div className="profile-grid">
                                         <label className="profile-field">
                                             <span>Contact Name *</span>
@@ -955,47 +1099,41 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
                             )}
 
                             {addresses.length === 0 ? (
-                                <div style={{ background: '#fafafa', border: '1px dashed #ccc', padding: '2.5rem 1.5rem', borderRadius: '12px', textAlign: 'center' }}>
-                                    <p style={{ fontSize: '0.92rem', color: '#6C6863', marginBottom: '1.2rem' }}>You don't have any saved shipping addresses.</p>
+                                <div style={{ background: '#fafafa', border: '1px dashed #ccc', padding: '1.25rem 1rem', borderRadius: '10px', textAlign: 'center' }}>
+                                    <p style={{ fontSize: '0.8rem', color: '#6C6863', margin: '0 0 0.75rem' }}>You don't have any saved shipping addresses.</p>
                                     {!showNewAddressForm && authUser && (
-                                        <button className="btn btn-primary" onClick={() => setShowNewAddressForm(true)}>+ Add Shipping Address</button>
+                                        <button className="btn btn-primary" style={{ padding: '0.45rem 1rem', fontSize: '0.78rem', borderRadius: '999px' }} onClick={() => setShowNewAddressForm(true)}>+ Add Shipping Address</button>
                                     )}
                                     {!authUser && (
-                                        <p style={{ fontSize: '0.85rem', color: '#999' }}>Please sign in to save and manage shipping addresses.</p>
+                                        <p style={{ fontSize: '0.76rem', color: '#999', margin: 0 }}>Please sign in to save and manage shipping addresses.</p>
                                     )}
                                 </div>
                             ) : (
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.2rem' }}>
+                                <div className="et-address-list">
                                     {addresses.map(addr => {
                                         const isSelected = selectedAddressID === addr.id;
                                         return (
                                             <div
                                                 key={addr.id}
                                                 onClick={() => setSelectedAddressID(addr.id)}
-                                                style={{
-                                                    border: isSelected ? '2px solid #D4A373' : '1px solid #E6E4E0',
-                                                    borderRadius: '12px',
-                                                    padding: '1.5rem',
-                                                    background: isSelected ? '#FAF3ED' : '#fff',
-                                                    cursor: 'pointer',
-                                                    position: 'relative',
-                                                    transition: 'all 0.3s ease',
-                                                    boxShadow: isSelected ? '0 6px 15px rgba(212,163,115,0.12)' : 'none'
-                                                }}
+                                                className={`et-address-card ${isSelected ? 'is-selected' : ''}`}
                                             >
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '0.5rem' }}>
-                                                    <input
-                                                        type="radio"
-                                                        checked={isSelected}
-                                                        onChange={() => setSelectedAddressID(addr.id)}
-                                                        style={{ cursor: 'pointer', accentColor: '#D4A373' }}
-                                                    />
-                                                    <h4 style={{ fontSize: '0.98rem', fontWeight: 600, margin: 0, color: '#2D2A26' }}>{addr.fullName}</h4>
-                                                    {addr.isDefault && <span style={{ background: '#FFE5D9', color: '#8F5E36', fontSize: '0.65rem', padding: '3px 8px', borderRadius: '20px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Default</span>}
+                                                <input
+                                                    type="radio"
+                                                    checked={isSelected}
+                                                    onChange={() => setSelectedAddressID(addr.id)}
+                                                    style={{ cursor: 'pointer', accentColor: '#8F5E36', marginTop: '3px', flexShrink: 0 }}
+                                                />
+                                                <div style={{ flex: 1, minWidth: 0 }}>
+                                                    <div className="et-addr-title-row">
+                                                        <h4 className="et-addr-name">{addr.fullName}</h4>
+                                                        {addr.isDefault && <span className="et-addr-default">Default</span>}
+                                                        <span style={{ fontSize: '0.72rem', color: '#7D746B' }}>· {addr.phone}</span>
+                                                    </div>
+                                                    <p className="et-addr-line">
+                                                        {addr.addressLine}, {addr.city}, {addr.state} - {addr.zipCode}
+                                                    </p>
                                                 </div>
-                                                <p style={{ fontSize: '0.88rem', color: '#6C6863', margin: '0.2rem 0 0.2rem 24px', lineHeight: '1.5' }}>{addr.addressLine}</p>
-                                                <p style={{ fontSize: '0.88rem', color: '#6C6863', margin: '0 0 0.2rem 24px', lineHeight: '1.5' }}>{addr.city}, {addr.state} - {addr.zipCode}</p>
-                                                <p style={{ fontSize: '0.88rem', color: '#6C6863', margin: '0 0 0 24px' }}>Phone: <strong>{addr.phone}</strong></p>
                                             </div>
                                         );
                                     })}
@@ -1004,222 +1142,207 @@ const Checkout = ({ cart, discount, clearCart, authUser, authLoading, setProfile
 
                             {/* Instant Shipping Warning if City is not Hyderabad */}
                             {isInstantDeliveryBlocked && (
-                                <div style={{
-                                    background: '#FDF2F2',
-                                    border: '1.5px solid #F8D7DA',
-                                    color: '#721C24',
-                                    borderRadius: '12px',
-                                    padding: '1.2rem',
-                                    marginTop: '1.5rem',
-                                    fontSize: '0.9rem',
-                                    lineHeight: '1.5',
-                                    display: 'flex',
-                                    alignItems: 'flex-start',
-                                    gap: '12px'
-                                }}>
-                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#721C24', flexShrink: 0 }}>
-                                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                                        <line x1="12" y1="9" x2="12" y2="13" />
-                                        <line x1="12" y1="17" x2="12.01" y2="17" />
-                                    </svg>
+                                <div className="et-warn-box">
                                     <div>
-                                        <strong>Local Instant Courier Blocked:</strong> Your shipping address city ({activeAddr?.city || 'Selected location'}) is outside the Hyderabad/Secunderabad delivery radius.<br />
-                                        <span style={{ fontSize: '0.85rem', color: '#90242E', marginTop: '0.4rem', display: 'block' }}>
-                                            To proceed, select standard nationwide delivery, pick up in store, or update your shipping address.
-                                        </span>
+                                        <strong>Local Instant Courier Blocked:</strong> Your address ({activeAddr?.city || 'Selected location'}) is outside Hyderabad/Secunderabad. Choose Standard Delivery, Store Pickup, or update your address.
                                     </div>
                                 </div>
                             )}
                         </div>
                     )}
 
+                    {/* Payment Method Selector for Try at Home Confirmation */}
+                    {isConfirmMode && (
+                        <div className="et-card">
+                            <div className="et-card-header">
+                                <h3 className="et-card-title">
+                                    <span className="et-step-num">2</span> Payment Method
+                                </h3>
+                            </div>
+                            <div className="et-pay-grid" role="radiogroup" aria-label="Payment method">
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={confirmPaymentMethod === 'online'}
+                                    onClick={() => setConfirmPaymentMethod('online')}
+                                    className={`et-pay-card ${confirmPaymentMethod === 'online' ? 'is-active' : ''}`}
+                                >
+                                    <span className="et-pay-icon"><CreditCard size={18} /></span>
+                                    <span className="et-pay-body">
+                                        <strong>Pay Online</strong>
+                                        <span>UPI, Card, Netbanking</span>
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={confirmPaymentMethod === 'cash'}
+                                    onClick={() => setConfirmPaymentMethod('cash')}
+                                    className={`et-pay-card ${confirmPaymentMethod === 'cash' ? 'is-active' : ''}`}
+                                >
+                                    <span className="et-pay-icon"><Banknote size={18} /></span>
+                                    <span className="et-pay-body">
+                                        <strong>Pay with Cash</strong>
+                                        <span>Pay cash to our rider</span>
+                                    </span>
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                 </div>
 
                 {/* Right Column: Sticky Order Summary Box */}
-                <div className="sticky-summary-box" style={{
-                    width: '310px',
-                    flexShrink: 0,
-                    padding: '1.25rem',
-                    backgroundColor: '#FFFdfc',
-                    borderRadius: '16px',
-                    border: '1.5px solid rgba(212, 163, 115, 0.35)',
-                    boxShadow: '0 8px 30px rgba(212, 163, 115, 0.08)'
-                }}>
-                    <h3 style={{
-                        fontFamily: 'var(--font-heading)',
-                        fontSize: '1.05rem',
-                        fontWeight: '500',
-                        marginBottom: '0.85rem',
-                        color: '#2D2A26',
-                        letterSpacing: '0.03em',
-                        borderBottom: '1px solid rgba(212, 163, 115, 0.25)',
-                        paddingBottom: '0.45rem'
-                    }}>
-                        Order Summary
-                    </h3>
+                <aside className="et-summary-card">
+                    <div className="et-summary-head">
+                        <h3>Order Summary</h3>
+                        <span className="et-summary-count">
+                            {effectiveCart.reduce((sum, item) => sum + (item.quantity || 1), 0)} {effectiveCart.reduce((sum, item) => sum + (item.quantity || 1), 0) === 1 ? 'item' : 'items'}
+                        </span>
+                    </div>
 
                     {/* Item list mini preview */}
-                    <div style={{
-                        maxHeight: '180px',
-                        overflowY: 'auto',
-                        marginBottom: '1rem',
-                        padding: '0.5rem 0.6rem',
-                        backgroundColor: '#FAF7F4',
-                        borderRadius: '10px',
-                        border: '1px solid rgba(212, 163, 115, 0.18)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '0.5rem'
-                    }}>
-                        {cart.map((item, idx) => (
-                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.78rem' }}>
-                                <img src={item.imageUrl} alt={item.name} style={{ width: '36px', height: '36px', borderRadius: '8px', objectFit: 'cover', border: '1px solid rgba(212, 163, 115, 0.25)' }} />
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ fontWeight: '500', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#2D2A26', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                        <span>{item.name}</span>
+                    <div className="et-summary-items">
+                        {effectiveCart.length === 0 ? (
+                            <p style={{ fontSize: '0.78rem', color: '#7D746B', margin: '0.35rem 0', textAlign: 'center' }}>
+                                Select 1 or 2 kurtis to try at home.
+                            </p>
+                        ) : effectiveCart.map((item, idx) => (
+                            <div key={idx} className="et-summary-item">
+                                <img src={item.imageUrl} alt={item.name} className="et-summary-thumb" />
+                                <div className="et-summary-item-info">
+                                    <div className="et-summary-item-name">
+                                        {item.name}
                                         {item.isPreorder && (
-                                            <span style={{ fontSize: '0.62rem', background: '#f3e8ff', color: '#7e22ce', padding: '1px 5px', borderRadius: '3px', fontWeight: '700' }}>
+                                            <span style={{ fontSize: '0.6rem', background: '#f3e8ff', color: '#7e22ce', padding: '1px 5px', borderRadius: '3px', fontWeight: '700', marginLeft: '5px' }}>
                                                 PREORDER
                                             </span>
                                         )}
                                     </div>
-                                    <div style={{ color: '#8C8883', fontSize: '0.72rem' }}>Qty: {item.quantity || 1} {item.size ? `| Size: ${item.size}` : ''}</div>
+                                    <div className="et-summary-item-meta">Qty {item.quantity || 1}{item.size ? ` · Size ${item.size}` : ''}</div>
                                 </div>
-                                <div style={{ fontWeight: '600', color: '#8F5E36' }}>₹{(item.price * (item.quantity || 1)).toLocaleString('en-IN')}</div>
+                                <div className="et-summary-item-price">₹{(item.price * (item.quantity || 1)).toLocaleString('en-IN')}</div>
                             </div>
                         ))}
                     </div>
 
-                    <div style={{ borderTop: '1px solid rgba(212, 163, 115, 0.2)', paddingTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.82rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#6C6863' }}>
-                            <span>Subtotal ({cart.reduce((sum, item) => sum + (item.quantity || 1), 0)} items):</span>
+                    <div className="et-summary-rows">
+                        <div className="et-summary-row">
+                            <span>{checkoutMode === 'try_at_home' ? 'Selected Value' : 'Subtotal'}</span>
                             <span style={{ fontWeight: '600', color: '#2D2A26' }}>₹{subtotal.toLocaleString('en-IN')}</span>
                         </div>
-                        {discount && !saleWins && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2E7D32', fontWeight: '500' }}>
-                                <span>Discount ({discount.code}):</span>
-                                <span>-₹{discount.amt.toLocaleString('en-IN')}</span>
+                        {checkoutMode === 'try_at_home' && (cart || []).reduce((s, i) => s + (i.quantity || 1), 0) > effectiveCart.length && (
+                            <div style={{ fontSize: '0.7rem', color: '#7D746B' }}>
+                                Unselected cart items remain safely in your cart.
                             </div>
                         )}
-                        {saleWins && <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2E7D32' }}>
-                            <span>{sale.name} savings</span><span>-₹{saleAmount.toLocaleString('en-IN')}</span>
-                        </div>}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#6C6863' }}>
-                            <span>Shipping:</span>
-                            <span aria-live="polite">
-                                {!needsQuote ? 'FREE' : shippingLoading ? 'Calculating…' : activeQuote?.status === 'ready'
+                        {discount && !saleWins && (
+                            <div className="et-summary-row is-savings">
+                                <span>Discount ({discount.code})</span>
+                                <span>−₹{discount.amt.toLocaleString('en-IN')}</span>
+                            </div>
+                        )}
+                        {saleWins && (
+                            <div className="et-summary-row is-savings">
+                                <span>{sale.name} savings</span>
+                                <span>−₹{saleAmount.toLocaleString('en-IN')}</span>
+                            </div>
+                        )}
+                        <div className="et-summary-row">
+                            <span>Shipping</span>
+                            <span aria-live="polite" style={{ fontWeight: 600, color: (checkoutMode === 'try_at_home' || !needsQuote || (activeQuote?.status === 'ready' && applicableShipping === 0)) ? '#166534' : '#2D2A26' }}>
+                                {checkoutMode === 'try_at_home' ? 'FREE (Try at Home)' : !needsQuote ? 'FREE' : shippingLoading ? 'Calculating…' : activeQuote?.status === 'ready'
                                     ? (applicableShipping > 0 ? `₹${applicableShipping.toLocaleString('en-IN')}` : 'FREE') : '—'}
                             </span>
                         </div>
-                        {needsQuote && <ShippingTimeline cutoffHour={checkoutConfig.shipping_cutoff_hour || 16} />}
-                        {!needsQuote && (
-                            <div style={{ marginTop: '0.3rem', padding: '0.5rem', backgroundColor: '#F5F9F1', borderRadius: '4px', fontSize: '0.75rem', color: '#2E7D32', border: '1px solid rgba(46, 125, 50, 0.2)' }}>
-                                <strong>Pickup Timeline:</strong> {paymentMethod === 'offline_qr' ? `You can pick up within ${checkoutConfig.pickup_hold_hours || 48} hours once placed` : 'You can pick up anytime once placed'}
+                        {needsQuote && checkoutMode !== 'try_at_home' && <ShippingTimeline cutoffHour={checkoutConfig.shipping_cutoff_hour || 16} />}
+                        {!needsQuote && !isConfirmMode && (
+                            <div className="et-free-ship-nudge">
+                                <strong>Pickup Timeline:</strong> {paymentMethod === 'offline_qr' ? `Ready to collect within ${checkoutConfig.pickup_hold_hours || 48} hours` : 'Collect anytime once placed'}
                             </div>
                         )}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#6C6863' }}>
-                            <span>{isPreorder ? 'Preorder Mode:' : 'Delivery Mode:'}</span>
-                            <span style={{ backgroundColor: isPreorder ? '#f3e8ff' : '#FAF3ED', color: isPreorder ? '#7e22ce' : '#8F5E36', padding: '2px 8px', borderRadius: '20px', fontWeight: '600', fontSize: '0.75rem', border: '1px solid rgba(212,163,115,0.25)' }}>
-                                {isPreorder ? (preorderFulfilment === 'STORE_PICKUP' ? 'Store Pickup' : 'Home Delivery') : checkoutType.replace('_', ' ')}
+                        <div className="et-summary-row">
+                            <span>{isConfirmMode ? 'Order Mode' : isPreorder ? 'Preorder Mode' : 'Mode'}</span>
+                            <span className={`et-mode-badge ${isPreorder ? 'is-preorder' : ''}`}>
+                                {isConfirmMode ? 'Try at Home Confirmation' : checkoutMode === 'try_at_home' ? 'Try at Home · 1 ticket' : isPreorder ? (preorderFulfilment === 'STORE_PICKUP' ? 'Store Pickup' : 'Home Delivery') : checkoutType === 'hyderabad_instant' ? 'Hyderabad Instant' : checkoutType === 'pickup' ? 'Store Pickup' : 'Standard Delivery'}
                             </span>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed rgba(212, 163, 115, 0.35)', paddingTop: '0.65rem', marginTop: '0.3rem' }}>
-                            <span style={{ fontWeight: 600, color: '#2D2A26', fontSize: '0.92rem' }}>Total Amount:</span>
-                            <strong style={{ fontSize: '1.1rem', color: '#8F5E36', fontFamily: 'var(--font-body)' }}>
-                                {needsQuote && activeQuote?.status !== 'ready' ? '—' : `₹${(reviewedTotal ?? finalTotal).toLocaleString('en-IN')}`}
+                        <div className="et-summary-total">
+                            <span>{checkoutMode === 'try_at_home' ? 'Due Today' : 'Total Payable'}</span>
+                            <strong>
+                                {checkoutMode === 'try_at_home' ? '₹0' : needsQuote && activeQuote?.status !== 'ready' ? '—' : `₹${(reviewedTotal ?? finalTotal).toLocaleString('en-IN')}`}
                             </strong>
                         </div>
                     </div>
 
-                    {needsQuote && addresses.length === 0 && (
-                        <div style={{
-                            marginTop: '1rem',
-                            padding: '0.65rem 0.85rem',
-                            background: '#FDF2F2',
-                            border: '1px solid #F8D7DA',
-                            borderRadius: '8px',
-                            color: '#721C24',
-                            fontSize: '0.8rem',
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            gap: '8px'
-                        }}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '2px' }}>
-                                <circle cx="12" cy="12" r="10" />
-                                <line x1="12" y1="8" x2="12" y2="12" />
-                                <line x1="12" y1="16" x2="12.01" y2="16" />
-                            </svg>
-                            <span>Please add a delivery address to proceed to payment.</span>
+                    {needsQuote && checkoutMode === 'normal' && checkoutConfig.free_shipping_threshold > 0 && applicableShipping > 0 && subtotal < checkoutConfig.free_shipping_threshold && (
+                        <div className="et-free-ship-nudge" style={{ background: '#FAF6F0', borderColor: '#E8D5BF', color: '#7A4B26' }}>
+                            Add ₹{Math.ceil(checkoutConfig.free_shipping_threshold - subtotal).toLocaleString('en-IN')} more for free shipping!
                         </div>
                     )}
 
-                    {needsQuote && activeQuote?.status === 'unavailable' && (
-                        <div style={{
-                            marginTop: '1rem',
-                            padding: '0.65rem 0.85rem',
-                            background: '#FDF2F2',
-                            border: '1px solid #F8D7DA',
-                            borderRadius: '8px',
-                            color: '#721C24',
-                            fontSize: '0.8rem',
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            gap: '8px'
-                        }}>
+                    {checkoutMode !== 'try_at_home' && needsQuote && addresses.length === 0 && (
+                        <div className="et-soft-note">
+                            <MapPin size={15} style={{ flexShrink: 0, marginTop: '1px' }} />
+                            <span>Add a delivery address to continue to payment.</span>
+                        </div>
+                    )}
+
+                    {checkoutMode !== 'try_at_home' && needsQuote && activeQuote?.status === 'unavailable' && (
+                        <div className="et-warn-box">
                             <span>Delivery is not serviceable at this pincode ({activeAddr.zipCode}).</span>
                         </div>
                     )}
-                    {activeQuote?.status === 'error' && (
-                        <p role="alert">Could not get a delivery quote. <button type="button" onClick={() => {
-                            setShippingQuote(null);
-                            setQuoteAttempt(attempt => attempt + 1);
-                        }}>Retry quote</button></p>
+                    {checkoutMode !== 'try_at_home' && activeQuote?.status === 'error' && (
+                        <p role="alert" style={{ fontSize: '0.78rem', color: '#7A4B26', marginTop: '0.6rem' }}>
+                            Could not get a delivery quote.{' '}
+                            <button type="button" style={{ background: 'none', border: 'none', color: '#8F5E36', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer', padding: 0 }} onClick={() => {
+                                setShippingQuote(null);
+                                setQuoteAttempt(attempt => attempt + 1);
+                            }}>Retry quote</button>
+                        </p>
                     )}
 
-                    <style>{`
-                        @keyframes spin-checkout { 100% { transform: rotate(360deg); } }
-                    `}</style>
-                    <button
-                        onClick={() => {
-                            if (needsQuote && addresses.length === 0) {
-                                navigate('/profile?action=add_address&redirect=/checkout');
-                                return;
-                            }
-                            placeOrder();
-                        }}
-                        disabled={
-                            ordering || verifyingPayment ||
-                            (needsQuote && addresses.length > 0 && activeQuote?.status !== 'ready')
-                        }
-                        style={{
-                            marginTop: '0.9rem',
-                            width: '100%',
-                            height: '38px',
-                            padding: '0',
-                            fontSize: '0.85rem',
-                            fontWeight: '600',
-                            borderRadius: '50px',
-                            letterSpacing: '0.02em',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '0.5rem',
-                            background: 'linear-gradient(135deg, #D4A373 0%, #C49363 100%)',
-                            color: '#FFF',
-                            border: 'none',
-                            cursor: (ordering || verifyingPayment) ? 'not-allowed' : 'pointer',
-                            boxShadow: '0 4px 15px rgba(212, 163, 115, 0.25)',
-                            transition: 'all 0.3s ease'
-                        }}
-                    >
-                        {(ordering || verifyingPayment) && <Loader2 size={16} color="#FFF" style={{ animation: 'spin-checkout 1s linear infinite' }} />}
-                        {verifyingPayment ? "Processing Payment..." :
-                            ordering ? "Verifying Stock..." :
-                                (needsQuote && addresses.length === 0) ? "Add Delivery Address" :
-                                    checkoutType === 'pickup' && paymentMethod === 'offline_qr' ? "Book Store Pickup Pass" :
-                                        "Secure Checkout & Prepay"}
-                    </button>
-                </div>
+                    {confirmHasOutOfStock && (
+                        <div className="et-warn-box">
+                            <span>One or more selected items are currently out of stock. Return to Try at Home to update your selection.</span>
+                        </div>
+                    )}
+
+                    {checkoutMode !== 'try_at_home' && (
+                        <>
+                            <button
+                                className="et-checkout-cta"
+                                onClick={() => {
+                                    if (needsQuote && addresses.length === 0) {
+                                        navigate('/profile?action=add_address&redirect=/checkout');
+                                        return;
+                                    }
+                                    placeOrder();
+                                }}
+                                disabled={
+                                    ordering || verifyingPayment ||
+                                    (isConfirmMode && (!confirmPreview || confirmPreview.items.length === 0 || confirmLoading || confirmHasOutOfStock)) ||
+                                    (needsQuote && addresses.length > 0 && activeQuote?.status !== 'ready')
+                                }
+                            >
+                                {(ordering || verifyingPayment) && <Loader2 size={16} color="#FFF" style={{ animation: 'spin-checkout 1s linear infinite' }} />}
+                                {verifyingPayment ? "Processing Payment..." :
+                                    ordering ? "Verifying Stock..." :
+                                        isConfirmMode ? (confirmPaymentMethod === 'cash' ? "Confirm Order (Pay Cash)" : "Pay & Confirm Try at Home Order") :
+                                            (needsQuote && addresses.length === 0) ? "Add Delivery Address" :
+                                                checkoutType === 'pickup' && paymentMethod === 'offline_qr' ? "Book Store Pickup Pass" :
+                                                    "Secure Checkout & Prepay"}
+                            </button>
+                            <div className="et-summary-footer">
+                                <ShieldCheck size={13} />
+                                {isConfirmMode && confirmPaymentMethod === 'cash'
+                                    ? 'Pay cash on confirmation · Ticket awarded after collection'
+                                    : 'Secured by Razorpay · Encrypted Payments'}
+                            </div>
+                        </>
+                    )}
+                </aside>
             </div>
 
             {/* Leave Checkout Confirmation Modal */}

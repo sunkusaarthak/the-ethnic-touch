@@ -13,6 +13,7 @@ import MockPayment from './pages/MockPayment';
 import Home from './pages/Home';
 import ProductDetails from './pages/ProductDetails';
 import ProfilePage from './pages/ProfilePage';
+import TryAtHomePage from './pages/TryAtHomePage';
 import OrderDetails from './pages/OrderDetails';
 import CompleteProfile from './pages/CompleteProfile';
 import Shop from './pages/Shop';
@@ -53,16 +54,16 @@ const AppRoutesContent = () => {
     const [profileIncomplete, setProfileIncomplete] = useState(false);
 
     const { authUser, authLoading } = useAuth();
-    const { 
-        cart, 
-        wishlist, 
-        addToCart, 
-        updateQuantity, 
-        removeFromCart, 
-        clearCart, 
-        discount, 
-        setDiscount, 
-        toggleWishlist, 
+    const {
+        cart,
+        wishlist,
+        addToCart,
+        updateQuantity,
+        removeFromCart,
+        clearCart,
+        discount,
+        setDiscount,
+        toggleWishlist,
         toastProduct,
         closeToast
     } = useCart();
@@ -113,164 +114,165 @@ const AppRoutesContent = () => {
 
     return (
         <SaleContext.Provider value={{ sale, catalog }}>
-        <BrowserRouter>
-            <ScrollToTop />
-            <AnnouncementTicker sale={sale} />
-            <Navbar 
-                products={products}
-                cartCount={cartCount} 
-                wishlistCount={(wishlist || []).length} 
-                authUser={authUser} 
-                authLoading={authLoading} 
-                onSearchSubmit={handleSearchSubmit}
-                globalSearch={globalSearch}
-                setGlobalSearch={setGlobalSearch}
-                profileIncomplete={profileIncomplete}
-            />
-            <Routes>
-                <Route 
-                    path="/" 
-                    element={
-                        <Home 
-                            productsGlobal={products}
-                            wishlist={wishlist}
-                            toggleWishlist={toggleWishlist}
-                            addToCart={addToCart}
-                        />
-                    } 
+            <BrowserRouter>
+                <ScrollToTop />
+                <AnnouncementTicker sale={sale} />
+                <Navbar
+                    products={products}
+                    cartCount={cartCount}
+                    wishlistCount={(wishlist || []).length}
+                    authUser={authUser}
+                    authLoading={authLoading}
+                    onSearchSubmit={handleSearchSubmit}
+                    globalSearch={globalSearch}
+                    setGlobalSearch={setGlobalSearch}
+                    profileIncomplete={profileIncomplete}
                 />
-                <Route 
-                    path="/shop/:category?" 
-                    element={
-                        <Shop 
-                            productsGlobal={products}
-                            wishlist={wishlist}
-                            toggleWishlist={toggleWishlist}
-                            globalSearch={globalSearch}
-                            setGlobalSearch={setGlobalSearch}
-                        />
-                    } 
-                />
+                <Routes>
+                    <Route
+                        path="/"
+                        element={
+                            <Home
+                                productsGlobal={products}
+                                wishlist={wishlist}
+                                toggleWishlist={toggleWishlist}
+                                addToCart={addToCart}
+                            />
+                        }
+                    />
+                    <Route
+                        path="/shop/:category?"
+                        element={
+                            <Shop
+                                productsGlobal={products}
+                                wishlist={wishlist}
+                                toggleWishlist={toggleWishlist}
+                                globalSearch={globalSearch}
+                                setGlobalSearch={setGlobalSearch}
+                            />
+                        }
+                    />
 
-                <Route path="/about" element={<About />} />
-                <Route path="/blog" element={<Blog />} />
-                <Route path="/product/:id/:slug?" element={<ProductDetails products={products} addToCart={addToCart} wishlist={wishlist} toggleWishlist={toggleWishlist} authUser={authUser} />} />
-                <Route path="/cart" element={<Cart cart={cart} updateQuantity={updateQuantity} removeFromCart={removeFromCart} onApplyCoupon={setDiscount} discount={discount} authUser={authUser} wishlist={wishlist} toggleWishlist={toggleWishlist} profileIncomplete={profileIncomplete} />} />
-                <Route 
-                    path="/checkout" 
-                    element={<Checkout cart={cart} discount={discount} clearCart={clearCart} authUser={authUser} authLoading={authLoading} setProfileIncomplete={setProfileIncomplete} />} 
-                />
-                <Route path="/mock-payment" element={<MockPayment onPaymentSuccess={clearCart} />} />
-                <Route path="/checkout-success" element={<CheckoutSuccess />} />
-                <Route path="/spin-and-win" element={<SpinWheel />} />
-                <Route path="/profile" element={<ProfilePage authUser={authUser} setProfileIncomplete={setProfileIncomplete} />} />
-                <Route path="/profile/orders/:orderId" element={<OrderDetails />} />
-                <Route path="/complete-profile" element={<CompleteProfile authUser={authUser} />} />
-                <Route path="/auth" element={<Auth />} />
-                <Route 
-                    path="/wishlist" 
-                    element={
-                        <WishlistPage 
-                            wishlist={wishlist}
-                            toggleWishlist={toggleWishlist}
-                            addToCart={addToCart}
-                        />
+                    <Route path="/about" element={<About />} />
+                    <Route path="/blog" element={<Blog />} />
+                    <Route path="/product/:id/:slug?" element={<ProductDetails products={products} addToCart={addToCart} wishlist={wishlist} toggleWishlist={toggleWishlist} authUser={authUser} />} />
+                    <Route path="/cart" element={<Cart cart={cart} updateQuantity={updateQuantity} removeFromCart={removeFromCart} onApplyCoupon={setDiscount} discount={discount} authUser={authUser} wishlist={wishlist} toggleWishlist={toggleWishlist} profileIncomplete={profileIncomplete} />} />
+                    <Route
+                        path="/checkout"
+                        element={<Checkout cart={cart} discount={discount} clearCart={clearCart} updateQuantity={updateQuantity} removeFromCart={removeFromCart} authUser={authUser} authLoading={authLoading} setProfileIncomplete={setProfileIncomplete} />}
+                    />
+                    <Route path="/mock-payment" element={<MockPayment onPaymentSuccess={clearCart} />} />
+                    <Route path="/checkout-success" element={<CheckoutSuccess />} />
+                    <Route path="/spin-and-win" element={<SpinWheel />} />
+                    <Route path="/profile" element={<ProfilePage authUser={authUser} setProfileIncomplete={setProfileIncomplete} />} />
+                    <Route path="/profile/try-at-home" element={<TryAtHomePage authUser={authUser} />} />
+                    <Route path="/profile/orders/:orderId" element={<OrderDetails />} />
+                    <Route path="/complete-profile" element={<CompleteProfile authUser={authUser} />} />
+                    <Route path="/auth" element={<Auth />} />
+                    <Route
+                        path="/wishlist"
+                        element={
+                            <WishlistPage
+                                wishlist={wishlist}
+                                toggleWishlist={toggleWishlist}
+                                addToCart={addToCart}
+                            />
+                        } />
+                    <Route path="/admin" element={<AdminRedirect />} />
+                    <Route path="/admin/*" element={<AdminRedirect />} />
+                    <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+                    <Route path="/refund-policy" element={<RefundPolicy />} />
+                    <Route path="/contact" element={<ContactUs />} />
+                    <Route path="*" element={
+                        <div style={{ padding: '6rem 2rem', textAlign: 'center', minHeight: '60vh' }}>
+                            <h1 style={{ fontSize: '3rem', fontFamily: 'var(--font-serif, serif)', color: '#8F5E36', marginBottom: '1rem' }}>404</h1>
+                            <p style={{ fontSize: '1.2rem', color: '#686461', marginBottom: '2rem' }}>The page you are looking for does not exist or has been moved.</p>
+                            <Link to="/" style={{ display: 'inline-block', padding: '0.85rem 2rem', background: '#8F5E36', color: '#fff', borderRadius: '50px', textDecoration: 'none', fontWeight: 600 }}>
+                                Return to Store
+                            </Link>
+                        </div>
                     } />
-                <Route path="/admin" element={<AdminRedirect />} />
-                <Route path="/admin/*" element={<AdminRedirect />} />
-                <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-                <Route path="/refund-policy" element={<RefundPolicy />} />
-                <Route path="/contact" element={<ContactUs />} />
-                <Route path="*" element={
-                    <div style={{ padding: '6rem 2rem', textAlign: 'center', minHeight: '60vh' }}>
-                        <h1 style={{ fontSize: '3rem', fontFamily: 'var(--font-serif, serif)', color: '#8F5E36', marginBottom: '1rem' }}>404</h1>
-                        <p style={{ fontSize: '1.2rem', color: '#686461', marginBottom: '2rem' }}>The page you are looking for does not exist or has been moved.</p>
-                        <Link to="/" style={{ display: 'inline-block', padding: '0.85rem 2rem', background: '#8F5E36', color: '#fff', borderRadius: '50px', textDecoration: 'none', fontWeight: 600 }}>
-                            Return to Store
-                        </Link>
-                    </div>
-                } />
-            </Routes>
-            <AppFooterWrapper />
+                </Routes>
+                <AppFooterWrapper />
 
-            {/* Premium Toast Drawer Notification */}
-            {toastProduct && (
-                <div className="cart-success-notification show">
-                    <div style={{ display: 'flex', gap: '1.2rem', alignItems: 'flex-start', marginBottom: '1.2rem' }}>
-                        <div style={{ width: '60px', height: '80px', borderRadius: '6px', overflow: 'hidden', flexShrink: 0, boxShadow: '0 4px 10px rgba(0,0,0,0.05)' }}>
-                            <img src={toastProduct.imageUrl} alt={toastProduct.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--color-primary)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '1.2px', marginBottom: '4px' }}>
-                                ✓ Added to Wardrobe
+                {/* Premium Toast Drawer Notification */}
+                {toastProduct && (
+                    <div className="cart-success-notification show">
+                        <div style={{ display: 'flex', gap: '1.2rem', alignItems: 'flex-start', marginBottom: '1.2rem' }}>
+                            <div style={{ width: '60px', height: '80px', borderRadius: '6px', overflow: 'hidden', flexShrink: 0, boxShadow: '0 4px 10px rgba(0,0,0,0.05)' }}>
+                                <img src={toastProduct.imageUrl} alt={toastProduct.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                             </div>
-                            <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '600', color: 'var(--color-text)', lineHeight: '1.4' }}>{toastProduct.name}</h4>
-                            <div style={{ fontSize: '0.85rem', color: '#686461', marginTop: '3px' }}>
-                                Size: <strong style={{color:'var(--color-text)'}}>{toastProduct.size || 'Standard'}</strong> &bull; ₹{Number(toastProduct.price || 0).toLocaleString('en-IN')}
+                            <div style={{ flex: 1 }}>
+                                <div style={{ fontSize: '0.75rem', color: 'var(--color-primary)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '1.2px', marginBottom: '4px' }}>
+                                    ✓ Added to Wardrobe
+                                </div>
+                                <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '600', color: 'var(--color-text)', lineHeight: '1.4' }}>{toastProduct.name}</h4>
+                                <div style={{ fontSize: '0.85rem', color: '#686461', marginTop: '3px' }}>
+                                    Size: <strong style={{ color: 'var(--color-text)' }}>{toastProduct.size || 'Standard'}</strong> &bull; ₹{Number(toastProduct.price || 0).toLocaleString('en-IN')}
+                                </div>
                             </div>
+                            <button
+                                style={{ background: 'none', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: '#ccc', padding: 0, lineHeight: 0 }}
+                                aria-label="Close notification"
+                                onClick={closeToast}
+                            >
+                                &times;
+                            </button>
                         </div>
-                        <button 
-                            style={{ background: 'none', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: '#ccc', padding: 0, lineHeight: 0 }}
-                            aria-label="Close notification"
-                            onClick={closeToast}
-                        >
-                            &times;
-                        </button>
+
+                        <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
+                            <Link
+                                to="/shop"
+                                style={{
+                                    flex: 1,
+                                    height: '40px',
+                                    padding: '0 0.85rem',
+                                    fontSize: '0.8rem',
+                                    background: '#FAF7F4',
+                                    color: '#5C5853',
+                                    border: '1px solid rgba(212, 163, 115, 0.35)',
+                                    borderRadius: '50px',
+                                    cursor: 'pointer',
+                                    fontWeight: '500',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    whiteSpace: 'nowrap',
+                                    boxSizing: 'border-box',
+                                    textDecoration: 'none'
+                                }}
+                                onClick={closeToast}
+                            >
+                                Continue Shopping
+                            </Link>
+                            <Link
+                                to="/cart"
+                                style={{
+                                    flex: 1,
+                                    height: '40px',
+                                    padding: '0 0.85rem',
+                                    fontSize: '0.82rem',
+                                    background: 'linear-gradient(135deg, #D4A373 0%, #C49363 100%)',
+                                    color: '#FFF',
+                                    border: 'none',
+                                    borderRadius: '50px',
+                                    fontWeight: '600',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    textDecoration: 'none',
+                                    boxShadow: '0 4px 12px rgba(212, 163, 115, 0.25)',
+                                    whiteSpace: 'nowrap',
+                                    boxSizing: 'border-box'
+                                }}
+                                onClick={closeToast}
+                            >
+                                Checkout &rarr;
+                            </Link>
+                        </div>
                     </div>
-                    
-                    <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
-                        <Link 
-                            to="/shop"
-                            style={{ 
-                                flex: 1, 
-                                height: '40px',
-                                padding: '0 0.85rem', 
-                                fontSize: '0.8rem', 
-                                background: '#FAF7F4', 
-                                color: '#5C5853', 
-                                border: '1px solid rgba(212, 163, 115, 0.35)', 
-                                borderRadius: '50px', 
-                                cursor: 'pointer', 
-                                fontWeight: '500',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                whiteSpace: 'nowrap',
-                                boxSizing: 'border-box',
-                                textDecoration: 'none'
-                            }}
-                            onClick={closeToast}
-                        >
-                            Continue Shopping
-                        </Link>
-                        <Link 
-                            to="/cart" 
-                            style={{ 
-                                flex: 1, 
-                                height: '40px',
-                                padding: '0 0.85rem', 
-                                fontSize: '0.82rem', 
-                                background: 'linear-gradient(135deg, #D4A373 0%, #C49363 100%)',
-                                color: '#FFF', 
-                                border: 'none',
-                                borderRadius: '50px', 
-                                fontWeight: '600', 
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                textDecoration: 'none',
-                                boxShadow: '0 4px 12px rgba(212, 163, 115, 0.25)',
-                                whiteSpace: 'nowrap',
-                                boxSizing: 'border-box'
-                            }}
-                            onClick={closeToast}
-                        >
-                            Checkout &rarr;
-                        </Link>
-                    </div>
-                </div>
-            )}
-        </BrowserRouter>
+                )}
+            </BrowserRouter>
         </SaleContext.Provider>
     );
 };

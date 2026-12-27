@@ -29,6 +29,7 @@ type OrderHandler struct {
 	configSvc    service.ConfigService
 	delhiverySvc service.DelhiveryService
 	emailSvc     service.EmailService
+	TryAtHome    *service.TryAtHomeService
 }
 
 func NewOrderHandler(svc service.OrderService, profileSvc service.ProfileService, configSvc service.ConfigService, delhiverySvc service.DelhiveryService, emailSvc service.EmailService) *OrderHandler {
@@ -77,6 +78,13 @@ func (h *OrderHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 			writeOrderError(w, http.StatusServiceUnavailable, "Delivery quotes are temporarily unavailable")
 			return
 		}
+		if (req.TryAtHomeDraftID != "" || len(req.TryAtHomeItemIDs) > 0) && (errors.Is(err, service.ErrPaymentNeedsConfirmation) ||
+			errors.Is(err, repository.ErrTryAtHomeConflict) || errors.Is(err, repository.ErrTryAtHomeUnavailable) ||
+			errors.Is(err, repository.ErrTryAtHomeDisabled) || errors.Is(err, service.ErrTryAtHomeAddressUnverified) ||
+			errors.Is(err, service.ErrTryAtHomeLocationLookup)) {
+			tryAtHomeResponse(w, nil, err)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": utils.FormatError(err)})
@@ -93,11 +101,11 @@ func (h *OrderHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		"paymentMethod":   order.PaymentMethod,
 	}
 
-	if order.PaymentMethod == "offline_qr" && h.emailSvc != nil {
+	if (order.PaymentMethod == "offline_qr" || order.PaymentMethod == "cash") && h.emailSvc != nil {
 		orderCopy := *order
 		go func(o models.Order) {
 			if err := h.emailSvc.SendOrderConfirmation(&o); err != nil {
-				log.Printf("[Email] Error sending offline QR order confirmation for %s: %v", o.ID, err)
+				log.Printf("[Email] Error sending %s order confirmation for %s: %v", o.PaymentMethod, o.ID, err)
 			}
 		}(orderCopy)
 	}
@@ -161,6 +169,15 @@ func (h *OrderHandler) HandleRazorpayWebhook(w http.ResponseWriter, r *http.Requ
 			Payment struct {
 				Entity service.RazorpayPayment `json:"entity"`
 			} `json:"payment"`
+			Refund struct {
+				Entity struct {
+					ID        string `json:"id"`
+					PaymentID string `json:"payment_id"`
+					Amount    int64  `json:"amount"`
+					Currency  string `json:"currency"`
+					Status    string `json:"status"`
+				} `json:"entity"`
+			} `json:"refund"`
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(body, &event); err != nil {
@@ -168,10 +185,40 @@ func (h *OrderHandler) HandleRazorpayWebhook(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if event.Event == "payment.captured" {
+		if h.TryAtHome != nil {
+			handled, err := h.TryAtHome.Capture(r.Context(), event.Payload.Payment.Entity)
+			if err != nil {
+				log.Printf("Try at Home capture could not be recorded: %v", err)
+				http.Error(w, "Webhook could not be processed", http.StatusInternalServerError)
+				return
+			}
+			if handled {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		if err := h.svc.RecordRazorpayCapture(event.Payload.Payment.Entity); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			log.Printf("Razorpay capture could not be recorded: %v", err)
 			http.Error(w, "Webhook could not be processed", http.StatusInternalServerError)
 			return
+		}
+	}
+	if h.TryAtHome != nil && event.Event == "payment.failed" {
+		if err := h.TryAtHome.RecordPaymentFailure(r.Context(), event.Payload.Payment.Entity); err != nil {
+			log.Printf("Try at Home failed payment could not be recorded: %v", err)
+			http.Error(w, "Webhook could not be processed", http.StatusInternalServerError)
+			return
+		}
+	}
+	if h.TryAtHome != nil && event.Event == "refund.processed" {
+		refund := event.Payload.Refund.Entity
+		if strings.HasPrefix(refund.ID, "rfnd_") && strings.HasPrefix(refund.PaymentID, "pay_") &&
+			refund.Status == "processed" && refund.Amount > 0 && (refund.Currency == "" || refund.Currency == "INR") {
+			if _, err := h.TryAtHome.Repo.Refund(r.Context(), refund.ID, refund.PaymentID, refund.Amount); err != nil {
+				log.Printf("Try at Home refund could not be recorded: %v", err)
+				http.Error(w, "Webhook could not be processed", http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -348,6 +395,39 @@ func (h *OrderHandler) HandleConfirmPickup(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"message": "Pickup confirmed successfully"})
+}
+
+func (h *OrderHandler) HandleConfirmCashPayment(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		OrderID string `json:"orderId"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.OrderID) == "" {
+		writeOrderError(w, http.StatusBadRequest, "Invalid order ID")
+		return
+	}
+
+	order, err := h.svc.GetOrder(req.OrderID)
+	if err != nil {
+		writeOrderError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+
+	if err := h.svc.ConfirmCashOrder(req.OrderID); err != nil {
+		writeOrderError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if order.PaymentMethod == "cash" && h.configSvc != nil {
+		h.configSvc.IncrementOrderKurthiCounter()
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"message": "Cash payment confirmed successfully"})
 }
 
 func (h *OrderHandler) HandleShippingEstimate(w http.ResponseWriter, r *http.Request) {

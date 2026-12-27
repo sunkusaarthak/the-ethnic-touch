@@ -93,7 +93,7 @@ const CheckoutSuccess = () => {
     const confirmed = ['paid', 'shipped', 'delivered', 'picked_up', 'ready_for_pickup',
         'dispatched_instant', 'preorder_production', 'preorder_quality_check',
         'AWAITING_PICKUP', 'READY_FOR_PICKUP', 'COLLECTED'].includes(orderStatus) ||
-        (orderStatus === 'pending_payment' && paymentMethod === 'offline_qr');
+        (orderStatus === 'pending_payment' && (paymentMethod === 'offline_qr' || paymentMethod === 'cash'));
     useEffect(() => {
         if (!confirmed) return;
         try {
@@ -187,6 +187,7 @@ const CheckoutSuccess = () => {
 
     const isPreorderStorePickup = isPreorder && isStorePickup;
     const isOffline = paymentMethod === 'offline_qr';
+    const isCash = paymentMethod === 'cash';
 
     // QR Code data: point to admin confirm pickup view
     const qrUrl = window.location.origin + "/admin/index.html#pickup-scanner?orderId=" + orderId;
@@ -195,7 +196,7 @@ const CheckoutSuccess = () => {
     return (
         <div style={{ padding: '1.5rem 1rem 3rem', maxWidth: '620px', margin: '0 auto', minHeight: '75vh', textAlign: 'center', width: '100%', boxSizing: 'border-box' }}>
             {/* Celebration Icon */}
-            {isOffline ? (
+            {isOffline || isCash ? (
                 <div style={{
                     width: '76px',
                     height: '76px',
@@ -238,7 +239,7 @@ const CheckoutSuccess = () => {
                 letterSpacing: '-0.01em',
                 lineHeight: '1.25'
             }}>
-                {isOffline ? "In-Store Order Reserved!" : "Order Placed Successfully!"}
+                {isOffline ? "In-Store Order Reserved!" : isCash ? "Order Confirmed — Pay Cash" : "Order Placed Successfully!"}
             </h1>
             <p style={{ fontSize: '0.88rem', color: '#6C6863', marginBottom: '1.5rem', padding: '0 0.5rem' }}>Thank you for choosing authentic, handcrafted Jaipur kurtis.</p>
 
@@ -297,10 +298,15 @@ const CheckoutSuccess = () => {
                     </span>
                 </div>
 
+                {fetchedOrder?.tryAtHomeFeePaise > 0 && <p>Includes the ₹79 Try at Home service fee. <Link to={'/profile/orders/' + encodeURIComponent(orderId)}>View Try at Home selections</Link>
+                    {fetchedOrder.status === 'pending' && <> · <Link to="/checkout">Resume payment</Link></>}
+                </p>}
                 <p style={{ fontSize: '0.92rem', color: '#5C5854', lineHeight: '1.6', margin: '0 0 1.5rem', padding: '0 0.25rem' }}>
                     {isOffline
                         ? `Please present the verification pass QR code below at the reception counter to finalize payments of ₹${(amount || 0).toLocaleString('en-IN')} and collect your authentic Jaipuri kurtis.`
-                        : isStorePickup
+                        : isCash
+                            ? `Your Try at Home order is confirmed! Please hand over ₹${(amount || 0).toLocaleString('en-IN')} in cash to our team. Your +1 free Try-on ticket will be added once payment is marked received.`
+                            : isStorePickup
                             ? "Your store collection order is placed and confirmed. Keep the verification pass QR code below handy for scanning when collecting your order at our store."
                             : tracking && (tracking.startsWith('RAPIDO-INSTANT-') || tracking.startsWith('UBER-INSTANT-'))
                                 ? "Registered for direct instant courier shipping. Your designer styles are prepared, steamed, and dispatched from Khajaguda via direct courier."
@@ -387,7 +393,7 @@ const CheckoutSuccess = () => {
                             <img
                                 src={qrImgUrl}
                                 alt="Order Pickup Pass"
-                                style={{ width: '180px', height: '180px', maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
+                                style={{ width: '180px', maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
                             />
                         </div>
                         <div>

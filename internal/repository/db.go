@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"log"
 	"time"
@@ -9,6 +10,9 @@ import (
 	"ethnictouch/internal/config"
 	_ "github.com/lib/pq"
 )
+
+//go:embed try_at_home.sql
+var tryAtHomeMigration string
 
 func InitDB(cfg *config.Config) (*sql.DB, error) {
 	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
@@ -35,12 +39,31 @@ func InitDB(cfg *config.Config) (*sql.DB, error) {
 	if err := runMigrations(db); err != nil {
 		return nil, fmt.Errorf("failed to run migrations: %w", err)
 	}
+	if err := runTryAtHomeMigration(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("apply Try at Home migration: %w", err)
+	}
 
 	if err := seedData(db); err != nil {
 		log.Printf("Warning: Seeding data failed: %v", err)
 	}
 
 	return db, nil
+}
+
+func runTryAtHomeMigration(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(2026121401)"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(tryAtHomeMigration); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func runMigrations(db *sql.DB) error {
@@ -233,6 +256,7 @@ func runMigrations(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_product_reviews_pid_rating ON product_reviews(product_id, rating);`,
 		`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS spin_count INT DEFAULT 0;`,
 		`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS available_spins INT DEFAULT 0;`,
+		`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS try_on_starter_granted BOOLEAN NOT NULL DEFAULT FALSE;`,
 		`ALTER TABLE coupons ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';`,
 		`UPDATE coupons SET id = 'cp_' || LOWER(code) WHERE id = '' OR id IS NULL;`,
 		`INSERT INTO coupons (id, code, type, value, min_order, usage_limit, is_active)
@@ -260,6 +284,7 @@ func runMigrations(db *sql.DB) error {
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS dispatch_started_at TIMESTAMPTZ;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS dispatch_error TEXT;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS spin_tickets_awarded INT NOT NULL DEFAULT 0;`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS try_on_tickets_awarded INT NOT NULL DEFAULT 0;`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_checked_at TIMESTAMPTZ;`,
 		`CREATE TABLE IF NOT EXISTS order_tracking_events (
 			order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
@@ -299,7 +324,7 @@ func seedData(db *sql.DB) error {
 		('3', 'Lavender Dream Tunic', 'Indo-western fusion tunic in soft lavender. Premium georgette fabric.', 8999, './images/kurthi_lavender.png', 8, 'Tunic');
 		`
 		db.Exec(seedQuery)
-		
+
 		_, err := db.Exec(`
 		UPDATE products SET 
 			collection = 'Festive Glow', fabric = 'Silk', color = 'Peach', 
@@ -385,6 +410,21 @@ func seedData(db *sql.DB) error {
 
 	// Retroactively grant 1 spin to all existing users who have never spun and have 0 available spins
 	db.Exec("UPDATE profiles SET available_spins = 1 WHERE spin_count = 0 AND available_spins = 0")
+
+	// Backfill 1 starter Try-on ticket (30-day expiry) for existing profiles that haven't received one yet.
+	if _, err := db.Exec(`
+		WITH granted AS (
+			UPDATE profiles SET try_on_starter_granted = TRUE
+			WHERE COALESCE(try_on_starter_granted, FALSE) = FALSE
+			RETURNING user_id
+		)
+		INSERT INTO try_on_tickets (user_id, source, status, expires_at)
+		SELECT user_id, 'starter', 'available', NOW() + INTERVAL '30 days'
+		FROM granted
+		ON CONFLICT DO NOTHING
+	`); err != nil {
+		return err
+	}
 
 	return nil
 }

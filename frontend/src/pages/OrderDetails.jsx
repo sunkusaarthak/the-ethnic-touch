@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Gift, MapPin, Package, Truck } from 'lucide-react';
 import CopyButton from '../components/CopyButton';
+import { TryAtHomeOrderItems } from '../components/TryAtHomePurchase';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../utils/apiClient';
 import { getOptimizedImageUrl } from '../utils/imageHelper';
@@ -44,6 +45,7 @@ function pickupInstructions(order) {
 function OrderDelivery({ order }) {
     const headingId = useId();
     const isPickup = isStorePickupOrder(order);
+    const isTryAtHome = order.tryAtHomeFeePaise > 0 || order.tryAtHomeSale;
     const events = order.trackingEvents || [];
     const address = isPickup ? pickupInstructions(order) : {
         locationName: order.shippingName, address: order.shippingAddress, city: order.shippingCity,
@@ -57,7 +59,7 @@ function OrderDelivery({ order }) {
 
     return (
         <section className="order-detail-card" aria-labelledby={headingId}>
-            <h2 id={headingId}>{isPickup ? <MapPin size={20} aria-hidden="true" /> : <Truck size={20} aria-hidden="true" />}{isPickup ? 'Store pickup' : 'Delivery'}</h2>
+            <h2 id={headingId}>{isPickup ? <MapPin size={20} aria-hidden="true" /> : <Truck size={20} aria-hidden="true" />}{isPickup ? 'Store pickup' : isTryAtHome ? 'Try at Home local delivery' : 'Delivery'}</h2>
             <address className="order-detail-address">
                 {address.locationName && <strong>{address.locationName}</strong>}
                 {address.address && <span>{address.address}</span>}
@@ -84,7 +86,7 @@ function OrderDelivery({ order }) {
                     ))}
                 </ol>
             )}
-            {!isPickup && !events.length && order.checkoutType !== 'hyderabad_instant' && !['delivered', 'cancelled'].includes(order.status) && (
+            {!isPickup && !isTryAtHome && !events.length && order.checkoutType !== 'hyderabad_instant' && !['delivered', 'cancelled'].includes(order.status) && (
                 <p className="order-detail-muted">{hasWaybill ? 'Tracking will appear here after the carrier’s first scan.' : 'Tracking will appear here after a shipment is booked.'}</p>
             )}
         </section>
@@ -188,9 +190,11 @@ export default function OrderDetails() {
                                 </ul>
                             ) : <p className="order-detail-muted">Item details are unavailable.</p>}
                             <dl className="order-detail-totals">
-                                {order.discountAmt > 0 && <div><dt>Discount{order.couponCode && ` (${order.couponCode})`}</dt><dd>−{money.format(order.discountAmt)}</dd></div>}
+                                {order.discountAmt > 0 && <div><dt>{order.tryAtHomeSale ? 'Try at Home deduction' : 'Discount'}{order.couponCode && ` (${order.couponCode})`}</dt><dd>−{money.format(order.discountAmt)}</dd></div>}
+                                {order.tryAtHomeFeePaise > 0 && <div><dt>Try at Home fee</dt><dd>{money.format(order.tryAtHomeFeePaise / 100)}</dd></div>}
                                 <div><dt>Order total</dt><dd>{money.format(order.totalAmount)}</dd></div>
                             </dl>
+                            {order.tryAtHomeFeePaise > 0 && <TryAtHomeOrderItems orderId={order.id} />}
                         </section>
                         <div className="order-detail-side">
                             <OrderDelivery order={order} />

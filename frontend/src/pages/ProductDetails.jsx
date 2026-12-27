@@ -11,9 +11,13 @@ import ZoomableImage from '../components/ZoomableImage';
 import useSEO from '../utils/useSEO';
 import { createProductSlug } from '../utils/slugHelper';
 import { saleProduct, useSale } from '../context/SaleContext';
+import { TryAtHomePurchase, useTryAtHomeItem } from '../components/TryAtHomePurchase';
 
 const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, authUser }) => {
     const { id } = useParams();
+    const location = useLocation();
+    const tryAtHomeID = new URLSearchParams(location.search).get('tryAtHome');
+    const tried = useTryAtHomeItem({ itemId: tryAtHomeID, productId: id, uid: authUser?.emailVerified ? authUser.uid : '' });
     const navigate = useNavigate();
     const globalProduct = products.find(p => p.id === id);
     
@@ -72,6 +76,9 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
 
     const [activeImage, setActiveImage] = useState(0);
     const [selectedSize, setSelectedSize] = useState('');
+    useEffect(() => {
+        if (tried.item?.size) setSelectedSize(tried.item.size);
+    }, [tried.item?.id, tried.item?.size]);
     const [quantity, setQuantity] = useState(1);
     const [reviews, setReviews] = useState([]);
     
@@ -230,8 +237,11 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
         );
     }
 
+    const tryAtHomePurchase = tryAtHomeID && <TryAtHomePurchase
+        key={JSON.stringify([authUser?.uid, tryAtHomeID])}
+        item={tried.item} itemId={tryAtHomeID} signedIn={Boolean(authUser)} refresh={tried.refresh} />;
     if (notFound || !product) {
-        return <div style={{padding: '10rem 5%', textAlign:'center'}}><h2>Product Not Found</h2><p>The item you are looking for may have been removed or does not exist.</p></div>;
+        return <div style={{padding: '10rem 5%', textAlign:'center'}}><h2>Product Not Found</h2><p>The item you are looking for may have been removed or does not exist.</p>{tryAtHomePurchase}</div>;
     }
 
     const isWished = wishlist ? wishlist.some(item => item.id === product.id) : false;
@@ -598,6 +608,7 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                         </div>
                     </div>
 
+                    {tryAtHomePurchase}
                     <div className="desktop-only-cta" style={{ display: 'flex', gap: '0.8rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
                         {product && product.isPreorder && (
                             <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '8px', padding: '0.75rem 1rem', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%' }}>
@@ -674,6 +685,28 @@ const ProductDetails = ({ products, addToCart, wishlist = [], toggleWishlist, au
                             <span>Share</span>
                         </button>
                     </div>
+
+                    {!product.isPreorder && Number(product.stock || 0) > 0 && (
+                        <div style={{
+                            marginBottom: '1.25rem',
+                            padding: '0.65rem 0.9rem',
+                            background: '#FAF3ED',
+                            border: '1px solid #E6D4C1',
+                            borderRadius: '10px',
+                            fontSize: '0.84rem',
+                            color: '#6B4D32',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.5rem',
+                            flexWrap: 'wrap'
+                        }}>
+                            <span>Eligible for <strong>Try at Home</strong> — add to cart &amp; pick Try at Home at checkout.</span>
+                            <Link to="/profile/try-at-home" style={{ color: '#8F5E36', fontWeight: 600, textDecoration: 'underline', whiteSpace: 'nowrap' }}>
+                                View Tickets
+                            </Link>
+                        </div>
+                    )}
 
                     {/* Moved Description Below Buttons */}
                     <div style={{ paddingTop: '1.5rem', borderTop: '1px solid #f0f0f0', marginBottom: '1.5rem' }}>

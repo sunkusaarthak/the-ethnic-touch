@@ -33,6 +33,7 @@ type OrderService interface {
 	GetAllOrders(email string) ([]models.Order, error)
 	GetOrdersPaginated(email string, limit, offset int, search, status, orderType string) ([]models.Order, int, error)
 	ConfirmPickup(orderID string) error
+	ConfirmCashOrder(orderID string) error
 	UpdateOrderStatus(orderID, status, paymentID, tracking, shippedAt, unlockedGift string) error
 	ApplyCarrierTrackingUpdate(orderID, carrierStatus, trackingNumber, eventTime string) error
 	RecordShipmentEvent(orderID, tracking string, event models.ShipmentEvent) error
@@ -57,6 +58,7 @@ type orderService struct {
 	configSvc          ConfigService
 	delhiverySvc       DelhiveryService
 	onPaymentConfirmed func(*models.Order)
+	tryAtHome          *TryAtHomeService
 }
 
 func (s *orderService) SetSaleLoader(load func() (models.Sale, error)) { s.loadSale = load }
@@ -172,7 +174,59 @@ func (s *orderService) quoteDelivery(cfg models.CheckoutConfig, checkoutType, ci
 }
 
 func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Order, string, string, error) {
-	if len(req.Items) == 0 {
+	isTryAtHomeConfirm := len(req.TryAtHomeItemIDs) > 0
+	if isTryAtHomeConfirm {
+		if s.tryAtHome == nil {
+			return nil, "", "", repository.ErrTryAtHomeDisabled
+		}
+		preview, err := s.tryAtHome.Repo.ConfirmPreview(context.Background(), req.UserID, req.TryAtHomeItemIDs, s.tryAtHome.ActiveSale())
+		if err != nil {
+			return nil, "", "", err
+		}
+		req.Items = make([]struct {
+			ProductID string `json:"productId"`
+			Quantity  int    `json:"quantity"`
+			Size      string `json:"size"`
+		}, 0, len(preview.Items))
+		cleanIDs := make([]int64, 0, len(preview.Items))
+		for _, ci := range preview.Items {
+			req.Items = append(req.Items, struct {
+				ProductID string `json:"productId"`
+				Quantity  int    `json:"quantity"`
+				Size      string `json:"size"`
+			}{ProductID: ci.ProductID, Quantity: 1, Size: ci.Size})
+			cleanIDs = append(cleanIDs, ci.ItemID)
+		}
+		req.TryAtHomeItemIDs = cleanIDs
+		req.CheckoutType = "delivery"
+		if strings.TrimSpace(req.PaymentMethod) == "" {
+			req.PaymentMethod = "online"
+		} else if req.PaymentMethod != "online" && req.PaymentMethod != "cash" {
+			return nil, "", "", errors.New("Try at Home confirmation supports online or cash payment")
+		}
+		req.IsPreorder = false
+		req.FulfilmentType = ""
+		if strings.TrimSpace(req.ShippingName) == "" {
+			req.ShippingName = preview.ShippingName
+		}
+		if strings.TrimSpace(req.ShippingPhone) == "" {
+			req.ShippingPhone = preview.ShippingPhone
+		}
+		if strings.TrimSpace(req.ShippingAddress) == "" {
+			req.ShippingAddress = preview.ShippingAddress
+		}
+		if strings.TrimSpace(req.ShippingCity) == "" {
+			req.ShippingCity = preview.ShippingCity
+		}
+		if strings.TrimSpace(req.ShippingState) == "" {
+			req.ShippingState = preview.ShippingState
+		}
+		if strings.TrimSpace(req.ShippingZIPCode) == "" {
+			req.ShippingZIPCode = preview.ShippingZIPCode
+		}
+	}
+
+	if len(req.Items) == 0 && req.TryAtHomeDraftID == "" {
 		return nil, "", "", errors.New("no items in order")
 	}
 	switch req.PaymentMethod {
@@ -183,8 +237,27 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 		if req.CheckoutType != "pickup" || req.IsPreorder {
 			return nil, "", "", errors.New("pay in store is only available for regular pickup")
 		}
+	case "cash":
+		if !isTryAtHomeConfirm {
+			return nil, "", "", errors.New("cash payment is only available when confirming a Try at Home order")
+		}
 	default:
 		return nil, "", "", errors.New("unsupported payment method")
+	}
+
+	var tryDraft *models.TryAtHomeDraft
+	if req.TryAtHomeDraftID != "" {
+		var err error
+		tryDraft, err = s.prepareTryAtHome(req)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if tryDraft.OrderID != "" {
+			return s.resumeTryAtHomeOrder(tryDraft.OrderID)
+		}
+		if len(req.Items) == 0 {
+			return nil, "", "", errors.New("no items in order")
+		}
 	}
 
 	var checkoutConfig models.CheckoutConfig
@@ -290,6 +363,9 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 	if hasPreorderItem && hasRegularItem {
 		return nil, "", "", errors.New("cannot mix preorder items and regular stock items in the same order")
 	}
+	if tryDraft != nil && hasPreorderItem {
+		return nil, "", "", errors.New("Try at Home is available with in-stock purchases")
+	}
 
 	// Validate requested fulfillment type against items
 	if hasPreorderItem {
@@ -335,7 +411,7 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 
 	var shippingCost float64
 	isDelivery := req.CheckoutType == "delivery" || req.CheckoutType == "hyderabad_instant"
-	if isDelivery {
+	if isDelivery && !isTryAtHomeConfirm {
 		if strings.TrimSpace(req.ShippingName) == "" {
 			return nil, "", "", errors.New("shipping recipient name is required")
 		}
@@ -367,6 +443,9 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 		req.ShippingZIPCode = cleanPin
 	}
 	finalTotal += shippingCost
+	if tryDraft != nil {
+		finalTotal += float64(models.TryAtHomeFeePaise) / 100
+	}
 
 	var pickupLocationSnapshot string
 	if req.FulfilmentType == models.FulfilmentTypePreorderStorePickup {
@@ -436,7 +515,11 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 		providerOrderID = "OFFLINE_QR"
 		checkoutURL = "/checkout-success"
 		orderStatus = "pending_payment"
-	} else {
+	} else if req.PaymentMethod == "cash" {
+		providerOrderID = "CASH_ON_CONFIRM"
+		checkoutURL = "/checkout-success"
+		orderStatus = "pending_payment"
+	} else if tryDraft == nil {
 		keyID := os.Getenv("RAZORPAY_KEY_ID")
 		keySecret := os.Getenv("RAZORPAY_KEY_SECRET")
 
@@ -473,11 +556,22 @@ func (s *orderService) CreateOrder(req *models.OrderCreateRequest) (*models.Orde
 		FulfilmentType:         req.FulfilmentType,
 		IsPreorder:             req.IsPreorder,
 		PickupLocationSnapshot: pickupLocationSnapshot,
+		TryAtHomeItemIDs:       req.TryAtHomeItemIDs,
+		TryAtHome:              tryDraft,
 	}
 
 	err := s.orderRepo.CreateOrderWithTransaction(order, nil, appliedCouponCode)
 	if err != nil {
+		if tryDraft != nil && errors.Is(err, repository.ErrTryAtHomeConflict) {
+			current, lookupErr := s.tryAtHome.Repo.Draft(context.Background(), req.UserID, tryDraft.ID)
+			if lookupErr == nil && current.OrderID != "" && current.Version == tryDraft.Version {
+				return s.resumeTryAtHomeOrder(current.OrderID)
+			}
+		}
 		return nil, "", "", err
+	}
+	if tryDraft != nil {
+		return s.resumeTryAtHomeOrder(order.ID)
 	}
 
 	return order, providerOrderID, checkoutURL, nil
@@ -625,7 +719,7 @@ func (s *orderService) awardOrderGift(order *models.Order, response *models.Orde
 	var highest *models.GiftTier
 	for i := range tiers {
 		tier := &tiers[i]
-		if order.TotalAmount >= tier.Threshold && (highest == nil || tier.Threshold > highest.Threshold) {
+		if order.TotalAmount-float64(order.TryAtHomeFeePaise)/100 >= tier.Threshold && (highest == nil || tier.Threshold > highest.Threshold) {
 			highest = tier
 		}
 	}
@@ -732,6 +826,10 @@ func (s *orderService) ConfirmPickup(orderID string) error {
 	return s.orderRepo.ConfirmStorePickup(orderID)
 }
 
+func (s *orderService) ConfirmCashOrder(orderID string) error {
+	return s.orderRepo.ConfirmCashOrder(orderID)
+}
+
 func (s *orderService) CleanupAbandonedOrders(cutoff time.Duration) (int, error) {
 	orders, err := s.orderRepo.GetAllOrders("")
 	if err != nil {
@@ -746,10 +844,12 @@ func (s *orderService) CleanupAbandonedOrders(cutoff time.Duration) (int, error)
 		if o.Status == "pending" || o.Status == "pending_payment" {
 			createdAt, parseErr := time.Parse(time.RFC3339, o.CreatedAt)
 			if parseErr == nil {
-				isPickup := o.CheckoutType == "pickup" || o.PaymentMethod == "offline_qr"
+				isPickup := o.CheckoutType == "pickup" || o.PaymentMethod == "offline_qr" || o.PaymentMethod == "cash"
 
 				shouldCancel := false
-				if isPickup {
+				if o.TryAtHomeFeePaise > 0 {
+					shouldCancel = createdAt.Before(time.Now().Add(-models.TryAtHomeHold))
+				} else if isPickup {
 					shouldCancel = createdAt.Before(thresholdTimePickup)
 				} else {
 					shouldCancel = createdAt.Before(thresholdTimeStandard)

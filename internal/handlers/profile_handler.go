@@ -15,6 +15,7 @@ import (
 type ProfileHandler struct {
 	svc       service.ProfileService
 	configSvc service.ConfigService
+	TryAtHome *service.TryAtHomeService
 }
 
 func NewProfileHandler(svc service.ProfileService, configSvc service.ConfigService) *ProfileHandler {
@@ -81,6 +82,9 @@ func (h *ProfileHandler) HandleProfile(w http.ResponseWriter, r *http.Request) {
 			h.svc.AddSpinTicket(userID, 1)
 			h.configSvc.IncrementNewUserKurthiCounter()
 			p.AvailableSpins = 1
+			if h.TryAtHome != nil {
+				_ = h.TryAtHome.Repo.EnsureStarterTicket(r.Context(), userID)
+			}
 		}
 
 		w.Header().Set("Content-Type", "application/json")

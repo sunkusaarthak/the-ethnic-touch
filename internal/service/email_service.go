@@ -316,6 +316,9 @@ func isOrderPaid(order *models.Order) bool {
 		return true
 	}
 	pm := strings.ToLower(strings.TrimSpace(order.PaymentMethod))
+	if pm == "cash" {
+		return st == "paid" || st == "delivered" || st == "confirmed" || st == "completed"
+	}
 	if pm == "offline_qr" {
 		return false
 	}
@@ -405,7 +408,6 @@ func (s *emailService) SendOrderPickedUp(order *models.Order) error {
 
 	return s.SendEmail(order.CustomerEmail, subject, html, text)
 }
-
 
 // GeneratePreview creates realistic sample data and renders email templates for dev preview
 func (s *emailService) GeneratePreview(previewType string) (string, string, error) {
@@ -516,7 +518,6 @@ func (s *emailService) GeneratePreview(previewType string) (string, string, erro
 	}
 }
 
-
 // -------------------------------------------------------------------------
 // TEMPLATE BUILDERS (Haute Couture • 95% Mobile First • No Emojis • Vector SVGs)
 // -------------------------------------------------------------------------
@@ -534,14 +535,14 @@ const (
 			</tr>
 		</table>
 	</a>`
-	iconBoxSVG     = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>`
-	iconPinSVG     = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>`
-	iconClockSVG   = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
-	iconTruckSVG   = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>`
-	iconShieldSVG  = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`
-	iconPhoneSVG   = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>`
-	iconMailSVG    = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>`
-	iconCheckmarkSVG = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2E7D32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block; margin: 0 auto;"><polyline points="20 6 9 17 4 12"></polyline></svg>`
+	iconBoxSVG          = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>`
+	iconPinSVG          = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>`
+	iconClockSVG        = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
+	iconTruckSVG        = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>`
+	iconShieldSVG       = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:text-bottom; margin-right:4px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`
+	iconPhoneSVG        = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>`
+	iconMailSVG         = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:3px;"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>`
+	iconCheckmarkSVG    = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2E7D32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block; margin: 0 auto;"><polyline points="20 6 9 17 4 12"></polyline></svg>`
 	iconPendingClockSVG = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#8C5835" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block; margin: 0 auto;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
 )
 
@@ -641,6 +642,11 @@ func renderOrderConfirmationHTML(order *models.Order) string {
 		paymentLabel = "Pay at pickup"
 		if isPaid {
 			paymentLabel = "Paid at pickup"
+		}
+	case "cash":
+		paymentLabel = "Pay in cash"
+		if isPaid {
+			paymentLabel = "Paid in cash"
 		}
 	}
 
@@ -783,10 +789,15 @@ func renderOrderConfirmationHTML(order *models.Order) string {
 		</tr>`, html.EscapeString(order.UnlockedGift))
 	}
 
-
-
 	itemsHTML := renderOrderItemsTable(order.Items)
-	subtotalAmt := order.TotalAmount + order.DiscountAmt
+	subtotalAmt := order.TotalAmount + order.DiscountAmt - float64(order.TryAtHomeFeePaise)/100
+	if order.TryAtHomeFeePaise > 0 {
+		receiptRowsHTML += fmt.Sprintf(`
+			<tr>
+				<td style="padding: 7px 0; font-size: 13px;">Try at Home service fee (non-refundable)</td>
+				<td style="padding: 7px 0; text-align: right;">%s</td>
+			</tr>`, formatCurrency(float64(order.TryAtHomeFeePaise)/100))
+	}
 
 	// Total label depending on paid vs unpaid
 	totalLabel := "Total Amount Paid:"
@@ -983,6 +994,9 @@ func renderOrderConfirmationText(order *models.Order) string {
 			sanitizeEmailText(it.Size),
 			it.Quantity,
 			formatCurrency(it.PriceAtQty*float64(it.Quantity))))
+	}
+	if order.TryAtHomeFeePaise > 0 {
+		sb.WriteString(fmt.Sprintf("\nTry at Home service fee (non-refundable): %s\n", formatCurrency(float64(order.TryAtHomeFeePaise)/100)))
 	}
 	sb.WriteString(fmt.Sprintf("\nTOTAL AMOUNT: %s\n", formatCurrency(order.TotalAmount)))
 	sb.WriteString(fmt.Sprintf("PAYMENT METHOD: %s\n\n", sanitizeEmailText(strings.ToUpper(order.PaymentMethod))))

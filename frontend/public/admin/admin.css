@@ -2008,3 +2008,269 @@ form input:focus, form select:focus, form textarea:focus {
     from { opacity: 0; }
     to { opacity: 1; }
 }
+.try-at-home-admin-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+    margin: 0.6rem 0 0;
+}
+.try-at-home-admin-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #5C544C;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.try-at-home-admin-form input:not([type=checkbox]),
+.try-at-home-admin-form select {
+    height: 38px;
+    padding: 0 0.75rem;
+    border: 1px solid #DCD2C6;
+    border-radius: 8px;
+    background: #FFFFFF;
+    color: #2D2A26;
+    font-size: 0.85rem;
+    font-family: inherit;
+    min-width: 140px;
+    max-width: 100%;
+    box-sizing: border-box;
+    outline: none;
+    transition: border-color 0.15s;
+}
+.try-at-home-admin-form input:not([type=checkbox]):focus,
+.try-at-home-admin-form select:focus {
+    border-color: #B8814F;
+}
+.try-at-home-admin-form button {
+    height: 38px;
+    padding: 0 1.15rem;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+}
+.try-at-home-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin: 1rem 0 0.75rem;
+}
+.try-at-home-toolbar h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    color: #2D2A26;
+}
+.try-at-home-admin-order {
+    background: #FFFFFF;
+    padding: 1.15rem 1.25rem;
+    margin: 0.85rem 0;
+    border: 1px solid #E6DDD2;
+    border-radius: 12px;
+    box-shadow: 0 2px 10px rgba(45, 42, 38, 0.03);
+}
+.try-at-home-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.75rem;
+    margin-bottom: 0.8rem;
+    border-bottom: 1px solid #F1EAE1;
+}
+.try-at-home-card-head h4 {
+    margin: 0;
+    font-size: 0.94rem;
+    font-family: monospace;
+    color: #2D2A26;
+    word-break: break-all;
+}
+.try-at-home-badges {
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.try-at-home-pill {
+    font-size: 0.69rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #F4EDE4;
+    color: #6B4D32;
+}
+.try-at-home-pill.is-free {
+    background: #E6F6EC;
+    color: #166534;
+}
+.try-at-home-pill.is-refunded {
+    background: #FEF3C7;
+    color: #92400E;
+}
+.try-at-home-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    background: #FAF8F5;
+    border: 1px solid #EFE7DC;
+    border-radius: 9px;
+    margin-bottom: 0.85rem;
+    font-size: 0.83rem;
+    color: #4A453F;
+    line-height: 1.45;
+}
+.try-at-home-meta-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #8C8278;
+    margin-bottom: 0.2rem;
+}
+.try-at-home-phone-link,
+.try-at-home-map-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #DECBB6;
+    background: #FFFFFF;
+    color: #7A4B26;
+    font-size: 0.77rem;
+    font-weight: 600;
+    text-decoration: none;
+    margin-top: 0.35rem;
+}
+.try-at-home-phone-link:hover,
+.try-at-home-map-link:hover {
+    background: #FAF3ED;
+}
+.try-at-home-items-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+}
+.try-at-home-item-card {
+    border: 1px solid #EFE7DC;
+    border-radius: 10px;
+    padding: 0.8rem 0.9rem;
+    background: #FFFEFC;
+}
+.try-at-home-item-top {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+.try-at-home-item-thumb {
+    width: 44px;
+    height: 56px;
+    border-radius: 6px;
+    object-fit: cover;
+    border: 1px solid #E6DCD0;
+    flex-shrink: 0;
+}
+.try-at-home-item-main {
+    flex: 1;
+    min-width: 160px;
+}
+.try-at-home-item-meta {
+    font-size: 0.8rem;
+    color: #6C6863;
+    margin-top: 2px;
+}
+.try-at-home-costs-details {
+    width: 100%;
+    margin-top: 0.25rem;
+}
+.try-at-home-costs-details summary {
+    cursor: pointer;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #8F5E36;
+}
+.try-at-home-costs-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-top: 0.5rem;
+}
+.try-at-home-bag-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.4rem 0 0.9rem;
+}
+.try-at-home-bag-chip {
+    background: #FAF3ED;
+    border: 1px solid #E3CEB6;
+    color: #6B4223;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+.try-at-home-stop-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.4rem 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+.try-at-home-stop-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    background: #FAF8F5;
+    border: 1px solid #ECE2D6;
+    border-radius: 9px;
+    font-size: 0.82rem;
+}
+.try-at-home-stop-num {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #8F5E36;
+    color: #FFFFFF;
+    font-weight: 700;
+    font-size: 0.78rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.try-at-home-admin-metrics { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem 1rem; max-width: 32rem; }
+.try-at-home-admin-metrics dd { margin: 0; }
+@media (max-width: 640px) {
+    .try-at-home-admin-form label,
+    .try-at-home-admin-form input:not([type=checkbox]),
+    .try-at-home-admin-form select,
+    .try-at-home-admin-form button {
+        width: 100%;
+    }
+}
+@media print {
+    body.printing-try-at-home * { visibility: hidden; }
+    body.printing-try-at-home .try-at-home-packing,
+    body.printing-try-at-home .try-at-home-packing * { visibility: visible; }
+    body.printing-try-at-home .try-at-home-packing { position: absolute; inset: 0; }
+    body.printing-try-at-home .no-print { display: none !important; }
+}

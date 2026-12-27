@@ -1,0 +1,58 @@
+.try-at-home {
+    margin: 1rem 0;
+    padding: 1rem;
+    background: #fbf6ef;
+    border: 1px solid #e6d4bf;
+    border-radius: 12px;
+    color: #392b21;
+}
+.try-at-home h2 { margin: 0 0 .45rem; font-size: 1.3rem; }
+.try-at-home h3 { margin: 0 0 .55rem; font-size: 1rem; }
+.try-at-home p { margin: .35rem 0 .65rem; line-height: 1.45; }
+.try-at-home select { display: block; max-width: 100%; margin: .3rem 0 .65rem; }
+.try-at-home-catalog {
+    display: grid;
+    gap: .6rem;
+    max-height: 21rem;
+    overflow-y: auto;
+    margin: .5rem 0 .85rem;
+}
+.try-at-home-card, .try-at-home-history li {
+    display: flex;
+    gap: .8rem;
+    padding: .65rem;
+    background: #fff;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.try-at-home-card img, .try-at-home-history img {
+    width: 64px;
+    height: 82px;
+    object-fit: cover;
+    border-radius: 4px;
+    flex: 0 0 auto;
+}
+.try-at-home-card p { font-size: .85rem; }
+.try-at-home-sizes { display: flex; flex-wrap: wrap; gap: .35rem; }
+.try-at-home-sizes button, .try-at-home-summary li button {
+    border: 1px solid #946d52;
+    border-radius: 5px;
+    padding: .35rem .5rem;
+    background: white;
+    color: #573822;
+    cursor: pointer;
+}
+.try-at-home-sizes button span { display: block; font-size: .7rem; }
+.try-at-home button:disabled { cursor: not-allowed; opacity: .6; }
+.try-at-home-summary { padding-top: .65rem; border-top: 1px solid #dfccb6; }
+.try-at-home-summary ul, .try-at-home-history { list-style: none; padding: 0; margin: .6rem 0; }
+.try-at-home-summary li { display: flex; justify-content: space-between; align-items: center; gap: .4rem; margin: .3rem 0; }
+.try-at-home-consent { display: flex; align-items: flex-start; gap: .55rem; font-size: .85rem; }
+.try-at-home-consent input { margin-top: .2rem; }
+.try-at-home [role="alert"] { color: #802f26; }
+.try-at-home-history { display: grid; gap: .55rem; }
+.try-at-home-history a { display: inline-block; margin-right: .65rem; }
+@media (max-width: 420px) {
+    .try-at-home { padding: .7rem; }
+    .try-at-home-card img, .try-at-home-history img { width: 52px; height: 66px; }
+}

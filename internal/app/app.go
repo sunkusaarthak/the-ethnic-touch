@@ -70,13 +70,24 @@ func (a *App) setupRoutes() {
 	productSvc := service.NewProductService(productRepo)
 	couponSvc := service.NewCouponService(couponRepo)
 	orderSvc := service.NewOrderService(orderRepo, couponSvc, productRepo, configSvc, delhiverySvc)
-	cron.StartDelhiveryCron(a.jobsCtx, orderSvc)
 	saleStore := repository.SaleStore{DB: a.DB}
 	orderSvc.SetSaleLoader(saleStore.Load)
 	profileSvc := service.NewProfileService(profileRepo)
 	cartSvc := service.NewCartService(cartRepo)
 	contactSvc := service.NewContactService(contactRepo)
 	emailSvc := service.NewEmailService(a.Config)
+	tryAtHome := &service.TryAtHomeService{
+		Repo:        repository.NewTryAtHomeRepository(a.DB),
+		Delivery:    service.NewTryAtHomeDelivery(os.Getenv("TRY_AT_HOME_GEOCODING_KEY")),
+		Email:       emailSvc,
+		LoadSale:    saleStore.Load,
+		FrontendURL: os.Getenv("FRONTEND_URL"),
+	}
+	orderSvc.SetTryAtHome(tryAtHome)
+	tryAtHome.StartReconciliation(a.jobsCtx, func(err error) {
+		a.Logger.Warn("Could not reconcile Try at Home", "error", err)
+	})
+	cron.StartDelhiveryCron(a.jobsCtx, orderSvc)
 	if !emailSvc.IsConfigured() {
 		a.Logger.Warn("Order emails are disabled: configure RESEND_API_KEY or Gmail SMTP credentials")
 	}
@@ -107,8 +118,11 @@ func (a *App) setupRoutes() {
 	// Handlers
 	productHandler := handlers.NewProductHandler(productSvc)
 	orderHandler := handlers.NewOrderHandler(orderSvc, profileSvc, configSvc, delhiverySvc, emailSvc)
+	orderHandler.TryAtHome = tryAtHome
+	tryAtHomeHandler := handlers.TryAtHomeHandler{Service: tryAtHome}
 	couponHandler := handlers.NewCouponHandler(couponSvc)
 	profileHandler := handlers.NewProfileHandler(profileSvc, configSvc)
+	profileHandler.TryAtHome = tryAtHome
 	cartHandler := handlers.NewCartHandler(cartSvc)
 	spinHandler := handlers.NewSpinHandler(profileSvc, couponSvc, configSvc)
 	configHandler := handlers.NewConfigHandler(configSvc, couponSvc)
@@ -139,6 +153,7 @@ func (a *App) setupRoutes() {
 	adminOnly := middleware.AdminAuthMiddleware(a.Config.SuperAdminEmail, adminUserRepo, "admin")
 	adminOrEmployee := middleware.AdminAuthMiddleware(a.Config.SuperAdminEmail, adminUserRepo, "admin", "employee")
 	customerAuth := middleware.CustomerAuthMiddleware
+	a.Router.Handle("/api/admin/try-at-home/{action}", adminOrEmployee(http.HandlerFunc(tryAtHomeHandler.Admin)))
 	a.Router.HandleFunc("/api/config/sale", handlers.SaleHandler(saleStore, false))
 	a.Router.Handle("/api/admin/config/sale", adminOnly(handlers.SaleHandler(saleStore, true)))
 
@@ -163,6 +178,8 @@ func (a *App) setupRoutes() {
 	a.Router.HandleFunc("/api/products/{id}/reviews", productHandler.HandleProductReviews)
 
 	rateLimiter := middleware.NewRateLimiter(30, time.Minute)
+	tryAtHomeLimiter := middleware.NewRateLimiter(30, time.Minute)
+	a.Router.Handle("/api/try-at-home/{action}", tryAtHomeLimiter.Limit(customerAuth(http.HandlerFunc(tryAtHomeHandler.Customer))))
 
 	// Orders & Checkout
 	a.Router.HandleFunc("/api/checkout/shipping-estimate", orderHandler.HandleShippingEstimate)
@@ -214,6 +231,7 @@ func (a *App) setupRoutes() {
 		}
 	})))
 	a.Router.HandleFunc("/api/admin/orders/confirm-pickup", adminOrEmployee(http.HandlerFunc(orderHandler.HandleConfirmPickup)).ServeHTTP)
+	a.Router.HandleFunc("/api/admin/orders/confirm-cash", adminOrEmployee(http.HandlerFunc(orderHandler.HandleConfirmCashPayment)).ServeHTTP)
 	a.Router.HandleFunc("/api/admin/delhivery/batch-pickup", adminOnly(http.HandlerFunc(orderHandler.HandleTriggerDelhiveryBatch)).ServeHTTP)
 	a.Router.Handle("/api/admin/delhivery/resolve-dispatch", adminOnly(http.HandlerFunc(orderHandler.HandleResolveDelhiveryDispatch)))
 

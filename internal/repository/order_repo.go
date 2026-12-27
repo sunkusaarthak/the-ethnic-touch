@@ -55,6 +55,7 @@ type OrderRepository interface {
 	RecordCapturedPayment(orderID, paymentID string) (status string, changed bool, err error)
 	SaveOrderGift(orderID, gift string, coupon *models.Coupon) (string, error)
 	ConfirmStorePickup(orderID string) error
+	ConfirmCashOrder(orderID string) error
 	CancelPendingOrder(orderID string) error
 	// Preorder pickup methods
 	ConfirmPreorderPickup(orderID, adminEmail, notes string) error
@@ -83,8 +84,11 @@ const orderColumns = `id, customer_email, total_amount, discount_amt, coupon_cod
 	COALESCE(fulfilment_type, ''), COALESCE(pickup_location_snapshot, ''),
 	COALESCE(pickup_collected_at, ''), COALESCE(pickup_collected_by, ''),
 	COALESCE(pickup_notification_sent, FALSE), dispatch_started_at, COALESCE(dispatch_error, ''), spin_tickets_awarded,
+	COALESCE(try_on_tickets_awarded, 0),
 	COALESCE((SELECT e.status FROM order_tracking_events e WHERE e.order_id = orders.id
-		ORDER BY e.occurred_at DESC, e.status DESC LIMIT 1), '')`
+		ORDER BY e.occurred_at DESC, e.status DESC LIMIT 1), ''),
+	CASE WHEN EXISTS (SELECT 1 FROM try_at_home_checkouts t WHERE t.order_id = orders.id) THEN 7900 ELSE 0 END,
+	EXISTS (SELECT 1 FROM try_at_home_items t WHERE t.sale_order_id = orders.id OR t.pending_order_id = orders.id)`
 
 func scanOrder(scanner interface {
 	Scan(dest ...interface{}) error
@@ -97,7 +101,8 @@ func scanOrder(scanner interface {
 		&o.CheckoutType, &o.PaymentMethod,
 		&o.FulfilmentType, &o.PickupLocationSnapshot,
 		&o.PickupCollectedAt, &o.PickupCollectedBy, &o.PickupNotificationSent,
-		&o.DispatchStartedAt, &o.DispatchError, &o.SpinTicketsAwarded, &o.TrackingStatus,
+		&o.DispatchStartedAt, &o.DispatchError, &o.SpinTicketsAwarded, &o.TryOnTicketsAwarded, &o.TrackingStatus,
+		&o.TryAtHomeFeePaise, &o.TryAtHomeSale,
 	)
 	if err == nil {
 		o.IsPreorder = o.FulfilmentType == models.FulfilmentTypePreorderStorePickup || o.FulfilmentType == models.FulfilmentTypePreorderHomeDelivery
@@ -169,6 +174,43 @@ func readOrderItems(db interface {
 		items = append(items, it)
 	}
 	return items, rows.Err()
+}
+
+func (r *postgresOrderRepo) ConfirmCashOrder(orderID string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to start cash confirmation transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var status, paymentMethod string
+	if err := tx.QueryRow(`SELECT status, COALESCE(payment_method, 'online') FROM orders WHERE id = $1 FOR UPDATE`, orderID).
+		Scan(&status, &paymentMethod); err != nil {
+		return err
+	}
+	if paymentMethod != "cash" {
+		return fmt.Errorf("order is not a cash payment order")
+	}
+	if status == "delivered" || status == "paid" {
+		return nil
+	}
+	if status != "pending_payment" {
+		return fmt.Errorf("order is not awaiting cash payment (status: %s)", status)
+	}
+
+	if _, err := tx.Exec(`UPDATE orders SET status = 'delivered', razorpay_payment_id = 'CASH_RECEIVED' WHERE id = $1`, orderID); err != nil {
+		return fmt.Errorf("mark cash order as paid: %w", err)
+	}
+	if err := awardOrderSpinTicket(tx, orderID); err != nil {
+		return err
+	}
+	if err := awardOrderTryOnTicket(tx, orderID); err != nil {
+		return err
+	}
+	if err := finalizeTryAtHomeOrderSale(context.Background(), tx, orderID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *postgresOrderRepo) ConfirmStorePickup(orderID string) error {
@@ -262,6 +304,9 @@ func (r *postgresOrderRepo) ConfirmStorePickup(orderID string) error {
 		return fmt.Errorf("failed to update order status: %w", err)
 	}
 	if err := awardOrderSpinTicket(tx, orderID); err != nil {
+		return err
+	}
+	if err := awardOrderTryOnTicket(tx, orderID); err != nil {
 		return err
 	}
 
@@ -410,6 +455,14 @@ func (r *postgresOrderRepo) CreateOrderWithTransaction(order *models.Order, stoc
 		return fmt.Errorf("failed to start order transaction: %w", err)
 	}
 	defer tx.Rollback()
+	ctx := context.Background()
+	var tryDraft models.TryAtHomeDraft
+	if order.TryAtHome != nil {
+		tryDraft, err = claimTryAtHomeOrder(ctx, tx, order)
+		if err != nil {
+			return err
+		}
+	}
 
 	// 1. Lock and update product stocks (SKIP for pending store pickups and all preorder orders)
 	isPendingPickup := (order.CheckoutType == "pickup" && order.PaymentMethod == "offline_qr" && order.Status == "pending_payment")
@@ -513,6 +566,20 @@ func (r *postgresOrderRepo) CreateOrderWithTransaction(order *models.Order, stoc
 		}
 	}
 
+	if order.TryAtHome != nil {
+		if err := reserveTryAtHomeItems(ctx, tx, order.ID, tryDraft); err != nil {
+			return err
+		}
+	}
+	if len(order.TryAtHomeItemIDs) > 0 {
+		uid := ""
+		if order.TryAtHomeItemIDs != nil {
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(user_id, '') FROM profiles WHERE LOWER(email) = LOWER($1) LIMIT 1`, order.CustomerEmail).Scan(&uid)
+		}
+		if err := claimTryAtHomeItemsForOrder(ctx, tx, uid, order.ID, order.TryAtHomeItemIDs); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -606,11 +673,44 @@ func (r *postgresOrderRepo) RecordCapturedPayment(orderID, paymentID string) (st
 		if err := awardOrderSpinTicket(tx, orderID); err != nil {
 			return "", false, err
 		}
+		if err := awardOrderTryOnTicket(tx, orderID); err != nil {
+			return "", false, err
+		}
+		if err := finalizeTryAtHomeOrderSale(context.Background(), tx, orderID); err != nil {
+			return "", false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return "", false, err
 	}
 	return status, true, nil
+}
+
+func awardOrderTryOnTicket(tx *sql.Tx, orderID string) error {
+	_, err := tx.Exec(`
+		WITH eligible_order AS (
+			SELECT id, customer_email FROM orders WHERE id = $1 AND COALESCE(try_on_tickets_awarded, 0) = 0
+		), target_user AS (
+			SELECT p.user_id, o.id AS order_id
+			FROM profiles p
+			JOIN eligible_order o ON LOWER(p.email) = LOWER(o.customer_email)
+			WHERE p.email <> ''
+			ORDER BY p.user_id
+			LIMIT 1
+		), inserted AS (
+			INSERT INTO try_on_tickets (user_id, source, source_order_id, status, expires_at)
+			SELECT user_id, 'order', order_id, 'available', NOW() + INTERVAL '30 days'
+			FROM target_user
+			ON CONFLICT (source_order_id) DO NOTHING
+			RETURNING source_order_id
+		)
+		UPDATE orders SET try_on_tickets_awarded = 1
+		WHERE id = $1 AND EXISTS (SELECT 1 FROM inserted)
+	`, orderID)
+	if err != nil {
+		return fmt.Errorf("award try-on ticket for order: %w", err)
+	}
+	return nil
 }
 
 func awardOrderSpinTicket(tx *sql.Tx, orderID string) error {
@@ -737,6 +837,12 @@ func (r *postgresOrderRepo) CancelPendingOrder(orderID string) error {
 		return err
 	}
 
+	if err := cancelTryAtHomeReservation(context.Background(), tx, orderID); err != nil {
+		return err
+	}
+	if err := releaseTryAtHomePendingItems(context.Background(), tx, orderID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -744,7 +850,9 @@ func (r *postgresOrderRepo) GetPendingDeliveryOrders() ([]models.Order, error) {
 	dbRows, err := r.db.Query(`SELECT ` + orderColumns + `
 		FROM orders WHERE status = 'paid'
 		AND (checkout_type = 'delivery' OR checkout_type = 'hyderabad_instant')
-		AND (fulfilment_type IS NULL OR fulfilment_type = '')`)
+		AND (fulfilment_type IS NULL OR fulfilment_type = '')
+		AND NOT EXISTS (SELECT 1 FROM try_at_home_checkouts t WHERE t.order_id = orders.id)
+		AND NOT EXISTS (SELECT 1 FROM try_at_home_items i WHERE i.sale_order_id = orders.id OR i.pending_order_id = orders.id)`)
 	if err != nil {
 		return nil, err
 	}
@@ -775,6 +883,8 @@ func (r *postgresOrderRepo) ClaimPendingDeliveryOrders(limit int, orderID string
 			  AND (checkout_type = 'delivery' OR checkout_type = 'hyderabad_instant')
 			  AND (tracking_number IS NULL OR tracking_number = '' OR tracking_number = 'Pending checkout / paid dispatch')
 			  AND EXISTS (SELECT 1 FROM order_items WHERE order_items.order_id = orders.id)
+			  AND NOT EXISTS (SELECT 1 FROM try_at_home_checkouts t WHERE t.order_id = orders.id)
+			  AND NOT EXISTS (SELECT 1 FROM try_at_home_items i WHERE i.sale_order_id = orders.id OR i.pending_order_id = orders.id)
 			  AND (($2 = '' AND COALESCE(fulfilment_type, '') = '')
 			       OR ($2 <> '' AND id = $2 AND COALESCE(fulfilment_type, '') IN ('', 'PREORDER_HOME_DELIVERY')))
 			ORDER BY created_at ASC

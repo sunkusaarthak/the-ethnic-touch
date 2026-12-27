@@ -38,6 +38,7 @@ type Order struct {
 	TrackingStatus         string          `json:"trackingStatus,omitempty"`
 	TrackingEvents         []ShipmentEvent `json:"trackingEvents,omitempty"`
 	SpinTicketsAwarded     int             `json:"spinTicketsAwarded,omitempty"`
+	TryOnTicketsAwarded    int             `json:"tryOnTicketsAwarded,omitempty"`
 	EarnedCoupon           string          `json:"earnedCoupon,omitempty"`
 	ShippedAt              string          `json:"shippedAt"`
 	DispatchStartedAt      *time.Time      `json:"dispatchStartedAt,omitempty"`
@@ -58,6 +59,10 @@ type Order struct {
 	PickupCollectedAt      string          `json:"pickupCollectedAt,omitempty"`
 	PickupCollectedBy      string          `json:"pickupCollectedBy,omitempty"`
 	PickupNotificationSent bool            `json:"pickupNotificationSent,omitempty"`
+	TryAtHomeFeePaise      int64           `json:"tryAtHomeFeePaise,omitempty"`
+	TryAtHomeSale          bool            `json:"tryAtHomeSale,omitempty"`
+	TryAtHomeItemIDs       []int64         `json:"-"`
+	TryAtHome              *TryAtHomeDraft `json:"-"`
 }
 
 type ShipmentEvent struct {
@@ -68,21 +73,24 @@ type ShipmentEvent struct {
 
 // OrderCreateRequest represents storefront payload to initiate booking
 type OrderCreateRequest struct {
-	ExpectedTotalPaise *int64 `json:"expectedTotalPaise,omitempty"`
-	CustomerEmail      string `json:"customerEmail"`
-	UserID             string `json:"userId"`
-	CouponCode         string `json:"couponCode"`
-	ShippingName       string `json:"shippingName"`
-	ShippingPhone      string `json:"shippingPhone"`
-	ShippingAddress    string `json:"shippingAddress"`
-	ShippingCity       string `json:"shippingCity"`
-	ShippingState      string `json:"shippingState"`
-	ShippingZIPCode    string `json:"shippingZipCode"`
-	CheckoutType       string `json:"checkoutType"`
-	PaymentMethod      string `json:"paymentMethod"`
-	FulfilmentType     string `json:"fulfilmentType"`
-	IsPreorder         bool   `json:"isPreorder"`
-	Items              []struct {
+	TryAtHomeDraftID      string  `json:"tryAtHomeDraftId,omitempty"`
+	TryAtHomeDraftVersion int64   `json:"tryAtHomeDraftVersion,omitempty"`
+	TryAtHomeItemIDs      []int64 `json:"tryAtHomeItemIds,omitempty"`
+	ExpectedTotalPaise    *int64  `json:"expectedTotalPaise,omitempty"`
+	CustomerEmail         string  `json:"customerEmail"`
+	UserID                string  `json:"userId"`
+	CouponCode            string  `json:"couponCode"`
+	ShippingName          string  `json:"shippingName"`
+	ShippingPhone         string  `json:"shippingPhone"`
+	ShippingAddress       string  `json:"shippingAddress"`
+	ShippingCity          string  `json:"shippingCity"`
+	ShippingState         string  `json:"shippingState"`
+	ShippingZIPCode       string  `json:"shippingZipCode"`
+	CheckoutType          string  `json:"checkoutType"`
+	PaymentMethod         string  `json:"paymentMethod"`
+	FulfilmentType        string  `json:"fulfilmentType"`
+	IsPreorder            bool    `json:"isPreorder"`
+	Items                 []struct {
 		ProductID string `json:"productId"`
 		Quantity  int    `json:"quantity"`
 		Size      string `json:"size"`

@@ -426,6 +426,12 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                         >
                             Order History
                         </li>
+                        <li
+                            onClick={() => navigate('/profile/try-at-home')}
+                            className="profile-nav-item"
+                        >
+                            Try at Home &amp; Tickets
+                        </li>
                         <li 
                             onClick={() => { setActiveTab('coupons'); setSuccessVisible(false); setMessage({ type: '', text: '' }); }}
                             className={`profile-nav-item ${activeTab === 'coupons' ? 'active' : ''}`}
@@ -783,6 +789,8 @@ const ProfilePage = ({ authUser, setProfileIncomplete }) => {
                                                     <Link className="order-history-link" to={`/profile/orders/${encodeURIComponent(order.id)}`}>{order.id}</Link>
                                                     <CopyButton text={order.id} label="Copy ID" />
                                                     <Link className="order-history-link" to={`/profile/orders/${encodeURIComponent(order.id)}`} aria-label={`View order ${order.id}`}>View order</Link>
+                                                    {order.tryAtHomeFeePaise > 0 && <Link className="order-history-link" to={`/profile/orders/${encodeURIComponent(order.id)}`}>Try at Home</Link>}
+                                                    {order.tryAtHomeSale && <span>Try at Home purchase</span>}
                                                 </div>
                                                 <div>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>

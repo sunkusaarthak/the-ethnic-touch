@@ -255,7 +255,7 @@ func (r *postgresProductRepo) GetProducts(filters map[string]string) ([]models.P
 			COALESCE(p.original_price, 0), p.is_new_arrival, p.is_best_seller, p.is_featured, COALESCE(p.is_preorder, FALSE), 
 			COALESCE(p.created_at, ''),
 			COALESCE(r.avg_rating, 0.0) as avg_rating,
-			COALESCE(r.review_count, 0) as review_count
+			COALESCE(r.review_count, 0) as review_count, p.try_at_home_stock_version
 		FROM products p
 		LEFT JOIN (
 			SELECT product_id, AVG(rating) as avg_rating, COUNT(*) as review_count 
@@ -338,6 +338,7 @@ func (r *postgresProductRepo) GetProducts(filters map[string]string) ([]models.P
 			&p.Collection, &p.Fabric, &p.Color, &p.SleeveType, &p.NeckType, &p.Pattern,
 			&p.Occasion, &p.SKU, &p.Tags, &p.OriginalPrice, &p.IsNewArrival, &p.IsBestSeller,
 			&p.IsFeatured, &p.IsPreorder, &p.CreatedAt, &p.AvgRating, &p.ReviewCount,
+			&p.TryAtHomeStockVersion,
 		); err != nil {
 			return nil, nil, err
 		}
@@ -443,7 +444,34 @@ func (r *postgresProductRepo) UpdateProduct(p *models.Product) error {
 		p.Stock = totalStock
 	}
 
-	_, err := r.db.Exec(`
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var stockVersion int64
+	if err := tx.QueryRow("SELECT try_at_home_stock_version FROM products WHERE id = $1 FOR UPDATE", p.ID).Scan(&stockVersion); err != nil {
+		return err
+	}
+	if stockVersion > 0 && p.TryAtHomeStockVersion != stockVersion {
+		return fmt.Errorf("product stock has changed since this form was opened. Refresh the catalog before saving")
+	}
+	var conflictsWithTryAtHome bool
+	if err := tx.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM try_at_home_variants v WHERE v.product_id = $1
+		AND ($2 OR v.colour <> LOWER(TRIM($3)) OR NOT ($4::jsonb ? v.size))
+		AND (v.available > 0 OR EXISTS (
+			SELECT 1 FROM try_at_home_items i WHERE i.product_id = v.product_id AND i.colour = v.colour AND i.size = v.size
+			AND i.status NOT IN ('CANCELLED', 'RETURNED', 'CONVERTED_TO_PURCHASE', 'DAMAGED', 'MISSING')
+		))
+	)`, p.ID, p.IsPreorder, p.Color, sizesStockStr).Scan(&conflictsWithTryAtHome); err != nil {
+		return err
+	}
+	if conflictsWithTryAtHome {
+		return fmt.Errorf("resolve Try at Home stock and in-progress items before changing this product's colour, sizes or preorder availability")
+	}
+
+	_, err = tx.Exec(`
 		UPDATE products SET 
 			name = $1, description = $2, price = $3, image_url = $4, sizes = $5, sizes_stock = $6, stock = $7, 
 			category = $8, collection = $9, fabric = $10, color = $11, sleeve_type = $12, neck_type = $13, 
@@ -459,7 +487,7 @@ func (r *postgresProductRepo) UpdateProduct(p *models.Product) error {
 	}
 
 	// Update gallery images (delete old, insert new)
-	_, err = r.db.Exec("DELETE FROM product_images WHERE product_id = $1", p.ID)
+	_, err = tx.Exec("DELETE FROM product_images WHERE product_id = $1", p.ID)
 	if err != nil {
 		return fmt.Errorf("failed to delete old gallery images: %w", err)
 	}
@@ -472,29 +500,52 @@ func (r *postgresProductRepo) UpdateProduct(p *models.Product) error {
 		if trimmed == "" {
 			continue
 		}
-		_, err := r.db.Exec("INSERT INTO product_images (product_id, image_url) VALUES ($1, $2)", p.ID, trimmed)
+		_, err := tx.Exec("INSERT INTO product_images (product_id, image_url) VALUES ($1, $2)", p.ID, trimmed)
 		if err != nil {
 			return fmt.Errorf("failed to insert gallery image: %w", err)
 		}
 	}
 
-	return nil
+	return tx.Commit()
 }
 
 func (r *postgresProductRepo) DeleteProduct(id string) error {
-	// First, remove the foreign key reference from historical order items 
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("SELECT id FROM products WHERE id = $1 FOR UPDATE", id); err != nil {
+		return err
+	}
+	var inUse bool
+	if err := tx.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM try_at_home_variants WHERE product_id = $1 AND available > 0
+		UNION ALL
+		SELECT 1 FROM try_at_home_items WHERE product_id = $1
+		AND status NOT IN ('CANCELLED', 'RETURNED', 'CONVERTED_TO_PURCHASE', 'DAMAGED', 'MISSING')
+	)`, id).Scan(&inUse); err != nil {
+		return err
+	}
+	if inUse {
+		return fmt.Errorf("resolve Try at Home stock and in-progress items before deleting this product")
+	}
+	if _, err := tx.Exec("DELETE FROM try_at_home_variants WHERE product_id = $1", id); err != nil {
+		return err
+	}
+	// First, remove the foreign key reference from historical order items
 	// (so we don't break past orders that purchased this product)
-	_, err := r.db.Exec("UPDATE order_items SET product_id = NULL WHERE product_id = $1", id)
+	_, err = tx.Exec("UPDATE order_items SET product_id = NULL WHERE product_id = $1", id)
 	if err != nil {
 		return fmt.Errorf("failed to detach product from order items: %w", err)
 	}
 
 	// Now we can safely delete the product (cascade will handle images, reviews, etc.)
-	_, err = r.db.Exec("DELETE FROM products WHERE id = $1", id)
+	_, err = tx.Exec("DELETE FROM products WHERE id = $1", id)
 	if err != nil {
 		return fmt.Errorf("failed to delete product: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (r *postgresProductRepo) GetReviews(productID string) ([]models.ProductReview, error) {
@@ -530,7 +581,7 @@ func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error)
 			p.occasion, p.sku, p.tags, p.original_price, p.is_new_arrival, p.is_best_seller, 
 			p.is_featured, COALESCE(p.is_preorder, FALSE), p.created_at,
 			COALESCE(r.avg_rating, 0.0) as avg_rating, 
-			COALESCE(r.review_count, 0) as review_count
+			COALESCE(r.review_count, 0) as review_count, p.try_at_home_stock_version
 		FROM products p
 		LEFT JOIN (
 			SELECT product_id, AVG(rating) as avg_rating, COUNT(*) as review_count 
@@ -538,42 +589,43 @@ func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error)
 		) r ON p.id = r.product_id
 		WHERE p.id = $1
 	`
-	
+
 	var p models.Product
 	var sizesStr string
 	var sizesStockStr string
-	
+
 	err := r.db.QueryRow(query, id).Scan(
 		&p.ID, &p.Name, &p.Description, &p.Price, &p.ImageURL, &p.Stock, &p.Category,
 		&sizesStr, &sizesStockStr,
 		&p.Collection, &p.Fabric, &p.Color, &p.SleeveType, &p.NeckType, &p.Pattern,
 		&p.Occasion, &p.SKU, &p.Tags, &p.OriginalPrice, &p.IsNewArrival, &p.IsBestSeller,
 		&p.IsFeatured, &p.IsPreorder, &p.CreatedAt, &p.AvgRating, &p.ReviewCount,
+		&p.TryAtHomeStockVersion,
 	)
-	
+
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("product not found")
 		}
 		return nil, err
 	}
-	
+
 	if sizesStr != "" {
 		p.Sizes = strings.Split(sizesStr, ",")
 	} else {
 		p.Sizes = []string{}
 	}
-	
+
 	p.SizesStock = map[string]int{}
 	if sizesStockStr != "" {
 		json.Unmarshal([]byte(sizesStockStr), &p.SizesStock)
 	}
-	
+
 	p.GalleryImages = []string{}
 	if p.ImageURL != "" {
 		p.GalleryImages = append(p.GalleryImages, p.ImageURL)
 	}
-	
+
 	imgRows, err := r.db.Query("SELECT image_url FROM product_images WHERE product_id = $1", p.ID)
 	if err == nil {
 		for imgRows.Next() {
@@ -584,7 +636,6 @@ func (r *postgresProductRepo) GetProductByID(id string) (*models.Product, error)
 		}
 		imgRows.Close()
 	}
-	
+
 	return &p, nil
 }
-
